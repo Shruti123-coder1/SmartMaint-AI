@@ -1,0 +1,181 @@
+import { useState } from "react";
+import type { Machine, Screen, MachineStatus } from "../types";
+import { MACHINES } from "../data/mockData";
+import StatusBadge from "../components/StatusBadge";
+
+interface MachinesListProps {
+  selectedMachineId: string | null;
+  onSelectMachine: (id: string) => void;
+  onNavigate: (screen: Screen) => void;
+  searchQuery: string;
+}
+
+const STATUS_FILTERS: { label: string; value: MachineStatus | "all" }[] = [
+  { label: "All", value: "all" },
+  { label: "Normal", value: "normal" },
+  { label: "Warning", value: "warning" },
+  { label: "Critical", value: "critical" },
+  { label: "Idle", value: "idle" },
+];
+
+export default function MachinesList({ selectedMachineId, onSelectMachine, onNavigate, searchQuery }: MachinesListProps) {
+  const [statusFilter, setStatusFilter] = useState<MachineStatus | "all">("all");
+  const [sortKey, setSortKey] = useState<keyof Machine>("id");
+  const [sortAsc, setSortAsc] = useState(true);
+  const [localSearch, setLocalSearch] = useState(searchQuery);
+
+  const query = localSearch || searchQuery;
+
+  const filtered = MACHINES
+    .filter(m =>
+      (statusFilter === "all" || m.status === statusFilter) &&
+      (query === "" || m.id.toLowerCase().includes(query.toLowerCase()) || m.name.toLowerCase().includes(query.toLowerCase()) || m.location.toLowerCase().includes(query.toLowerCase()))
+    )
+    .sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      if (typeof av === "number" && typeof bv === "number") return sortAsc ? av - bv : bv - av;
+      return sortAsc ? String(av).localeCompare(String(bv)) : String(bv).localeCompare(String(av));
+    });
+
+  const toggleSort = (key: keyof Machine) => {
+    if (sortKey === key) setSortAsc(!sortAsc);
+    else { setSortKey(key); setSortAsc(true); }
+  };
+
+  const SortIcon = ({ col }: { col: keyof Machine }) => (
+    <span className="ml-1 text-slate-300">
+      {sortKey === col ? (sortAsc ? "↑" : "↓") : "↕"}
+    </span>
+  );
+
+  return (
+    <div className="flex-1 overflow-y-auto p-6" style={{ background: "#f1f5f9" }}>
+      <div className="max-w-[1400px] mx-auto space-y-4">
+
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 max-w-xs">
+            <svg viewBox="0 0 20 20" fill="currentColor" className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-slate-400">
+              <path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" />
+            </svg>
+            <input
+              type="text"
+              placeholder="Search by ID, name, zone…"
+              value={localSearch}
+              onChange={e => setLocalSearch(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 text-sm rounded-lg border bg-white outline-none"
+              style={{ borderColor: "#e2e8f0" }}
+              onFocus={e => (e.target.style.borderColor = "#0891b2")}
+              onBlur={e => (e.target.style.borderColor = "#e2e8f0")}
+            />
+          </div>
+
+          <div className="flex items-center gap-1 bg-white rounded-lg border p-0.5" style={{ borderColor: "#e2e8f0" }}>
+            {STATUS_FILTERS.map(f => (
+              <button
+                key={f.value}
+                onClick={() => setStatusFilter(f.value)}
+                className="px-3 py-1 rounded-md text-xs font-medium transition-all duration-100"
+                style={{
+                  background: statusFilter === f.value ? "#0891b2" : "transparent",
+                  color: statusFilter === f.value ? "white" : "#64748b",
+                }}
+              >{f.label}</button>
+            ))}
+          </div>
+
+          <div className="ml-auto text-xs text-slate-400 font-mono">{filtered.length} machines</div>
+        </div>
+
+        {/* Table */}
+        <div className="bg-white rounded-xl border shadow-sm overflow-hidden" style={{ borderColor: "#e2e8f0" }}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                  {[
+                    { label: "Machine ID", key: "id" as keyof Machine },
+                    { label: "Name", key: "name" as keyof Machine },
+                    { label: "Location", key: "location" as keyof Machine },
+                    { label: "Status", key: "status" as keyof Machine },
+                    { label: "Temp (°C)", key: "temperature" as keyof Machine },
+                    { label: "Vib (mm/s)", key: "vibration" as keyof Machine },
+                    { label: "Pressure (bar)", key: "pressure" as keyof Machine },
+                    { label: "Energy (kW)", key: "energy" as keyof Machine },
+                    { label: "Anomaly", key: "anomalyScore" as keyof Machine },
+                    { label: "Last Reading", key: "lastReading" as keyof Machine },
+                    { label: "", key: null },
+                  ].map(col =>
+                    col.key ? (
+                      <th
+                        key={col.key}
+                        onClick={() => toggleSort(col.key!)}
+                        className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500 cursor-pointer whitespace-nowrap hover:text-slate-700 transition-colors select-none"
+                      >
+                        {col.label}<SortIcon col={col.key} />
+                      </th>
+                    ) : (
+                      <th key="actions" className="px-4 py-3" />
+                    )
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((m, idx) => {
+                  const selected = m.id === selectedMachineId;
+                  const anomPct = (m.anomalyScore * 100).toFixed(0);
+                  const anomColor = m.anomalyScore > 0.7 ? "#ef4444" : m.anomalyScore > 0.4 ? "#f59e0b" : "#22c55e";
+                  return (
+                    <tr
+                      key={m.id}
+                      className="border-b transition-colors"
+                      style={{
+                        borderColor: "#f1f5f9",
+                        background: selected ? "rgba(8,145,178,0.04)" : idx % 2 === 0 ? "white" : "#fafcfe",
+                      }}
+                    >
+                      <td className="px-4 py-3">
+                        <span className="font-mono text-xs font-semibold" style={{ color: selected ? "#0891b2" : "#1e293b" }}>{m.id}</span>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 whitespace-nowrap text-xs">{m.name}</td>
+                      <td className="px-4 py-3 text-slate-500 text-xs font-mono">{m.location}</td>
+                      <td className="px-4 py-3"><StatusBadge status={m.status} /></td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-700">{m.temperature.toFixed(1)}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-700">{m.vibration.toFixed(2)}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-700">{m.pressure.toFixed(2)}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-700">{m.energy.toFixed(1)}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <div className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div className="h-full rounded-full transition-all" style={{ width: `${anomPct}%`, background: anomColor }} />
+                          </div>
+                          <span className="text-xs font-mono font-medium" style={{ color: anomColor }}>{anomPct}%</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-400 font-mono">{m.lastReading}</td>
+                      <td className="px-4 py-3">
+                        <button
+                          onClick={() => { onSelectMachine(m.id); onNavigate("livemonitor"); }}
+                          className="px-3 py-1 rounded-lg text-xs font-semibold transition-all duration-150"
+                          style={{ background: "rgba(8,145,178,0.08)", color: "#0891b2" }}
+                          onMouseEnter={e => { e.currentTarget.style.background = "#0891b2"; e.currentTarget.style.color = "white"; }}
+                          onMouseLeave={e => { e.currentTarget.style.background = "rgba(8,145,178,0.08)"; e.currentTarget.style.color = "#0891b2"; }}
+                        >
+                          View Live →
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {filtered.length === 0 && (
+            <div className="py-12 text-center text-sm text-slate-400">No machines match the current filters.</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

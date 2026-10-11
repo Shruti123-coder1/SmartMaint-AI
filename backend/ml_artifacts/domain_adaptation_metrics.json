@@ -1,0 +1,8 @@
+{
+    "MMD_before": 0.02516961097717285,
+    "MMD_after": 0.0020214319229125977,
+    "Domain_accuracy_before": 0.6417254901960784,
+    "Domain_accuracy_after": 0.6287058823529412,
+    "MMD_improvement_percent": 91.96875762939453,
+    "DA_success": true
+}

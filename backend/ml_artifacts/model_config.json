@@ -1,0 +1,23 @@
+{
+    "features": [
+        "temperature",
+        "vibration",
+        "humidity",
+        "pressure",
+        "energy_consumption"
+    ],
+    "sequence_length": 10,
+    "latent_dimension": 8,
+    "dae_noise_std": 0.08,
+    "fusion": {
+        "dae_weight": 0.7,
+        "gru_weight": 0.3
+    },
+    "temporal_threshold": 0.6460573673248291,
+    "final_threshold": 1.22350149885694,
+    "warning_multiplier": 3.0,
+    "critical_multiplier": 5.0,
+    "lambda_mmd": 0.5,
+    "lambda_coral": 0.5,
+    "domain_adaptation_success": true
+}

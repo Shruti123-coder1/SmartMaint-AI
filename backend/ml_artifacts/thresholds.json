@@ -1,0 +1,9 @@
+{
+    "temporal_threshold": 0.6460573673248291,
+    "after_DA_threshold": 0.0009115612483583391,
+    "final_fusion_threshold": 1.22350149885694,
+    "warning_threshold": 1.22350149885694,
+    "critical_threshold": 1.7296541749042942,
+    "dae_weight": 0.7,
+    "gru_weight": 0.3
+}

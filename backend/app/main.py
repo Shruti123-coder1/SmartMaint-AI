@@ -1,0 +1,86 @@
+"""
+FastAPI application entrypoint.
+
+Run locally with:
+    uvicorn app.main:app --reload --port 8000
+
+Swagger UI:  http://localhost:8000/docs
+ReDoc:       http://localhost:8000/redoc
+"""
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import settings
+from app.db import close_db, ping_db
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # --- startup ---
+    db_ok = await ping_db()
+    if db_ok:
+        print("[startup] MongoDB connection OK")
+    else:
+        print("[startup] WARNING: MongoDB connection FAILED - check MONGODB_URI in .env")
+
+    # ML artifacts are loaded lazily here; Phase 4 wires this in properly.
+    try:
+        from app.ml.loader import load_artifacts
+        load_artifacts()
+        print("[startup] ML artifacts loaded OK")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[startup] WARNING: ML artifacts failed to load - {exc}")
+
+    yield
+
+    # --- shutdown ---
+    await close_db()
+
+
+app = FastAPI(
+    title="SmartMaint AI API",
+    description="Predictive maintenance backend - serves the domain-adapted "
+                 "DAE+GRU anomaly detection model over REST + WebSocket.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/", tags=["health"])
+async def root():
+    """Basic liveness check - does NOT touch the database."""
+    return {"status": "ok", "service": "SmartMaint AI backend"}
+
+
+@app.get("/health", tags=["health"])
+async def health():
+    """Full health check - confirms MongoDB is reachable and ML artifacts
+    are loaded. Use this one in Swagger to sanity-check Phase 2/3/4 wiring."""
+    from app.ml.loader import is_loaded
+
+    db_ok = await ping_db()
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "mongodb_connected": db_ok,
+        "ml_artifacts_loaded": is_loaded(),
+    }
+
+
+from app.routers import auth, users
+
+app.include_router(auth.router, prefix="/auth", tags=["auth"])
+app.include_router(users.router, prefix="/settings/users", tags=["users"])
+
+# More routers get included here in later phases, e.g.:
+# from app.routers import machines, alerts
+# app.include_router(machines.router, prefix="/machines", tags=["machines"])

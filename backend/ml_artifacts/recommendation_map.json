@@ -1,0 +1,7 @@
+{
+    "temperature": "Check cooling system / inspect for overheating",
+    "vibration": "Inspect bearings and mounting for imbalance",
+    "humidity": "Check enclosure sealing / environmental control",
+    "pressure": "Inspect pressure valves and seals",
+    "energy_consumption": "Check for motor inefficiency or load irregularity"
+}
