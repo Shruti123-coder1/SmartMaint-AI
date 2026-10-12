@@ -5,3 +5,7 @@ __pycache__/
 node_modules/
 .env
 .ipynb_checkpoints/
+
+backend/ml_artifacts_backup/
+*.bak
+backend/notebooks/*.csv
