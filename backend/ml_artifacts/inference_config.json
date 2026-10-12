@@ -1,0 +1,57 @@
+{
+  "dae_features": [
+    "temperature",
+    "vibration",
+    "humidity",
+    "pressure",
+    "energy_consumption"
+  ],
+  "seq_len": 10,
+  "latent_dim": 8,
+  "alpha": 0.7,
+  "beta": 0.3,
+  "dae_scale": 0.0005006338206988201,
+  "gru_scale": 0.6119789789779282,
+  "T_warning": 0.92327597975469,
+  "T_critical": 1.5566984553137475,
+  "feature_thresholds": {
+    "temperature": 0.0024263120489195046,
+    "vibration": 0.0011601705686189235,
+    "humidity": 0.0018073164974339328,
+    "pressure": 0.0008188025705749221,
+    "energy_consumption": 0.0011688563216012003
+  },
+  "recommendation_map": {
+    "temperature": "Check cooling system / inspect for overheating",
+    "vibration": "Inspect bearings and mounting for imbalance",
+    "humidity": "Check enclosure sealing / environmental control",
+    "pressure": "Inspect pressure valves and seals",
+    "energy_consumption": "Check for motor inefficiency or load irregularity"
+  },
+  "domain_norm": {
+    "mu": [
+      77.29963302435017,
+      54.1077916436082,
+      55.10482844493639,
+      2.8520332733812546,
+      2.9539778085224286
+    ],
+    "sd": [
+      9.214516136449433,
+      15.509148228463205,
+      14.456703800647027,
+      1.0867421793927035,
+      1.4099770055683039
+    ],
+    "basis": "verified-normal rows of calibration machines [27, 28, 35, 39, 40, 43, 45, 47]"
+  },
+  "dynamic": {
+    "window": 500,
+    "min_hist": 100,
+    "ratio_lo": 0.7,
+    "ratio_hi": 1.5,
+    "cal_ref": 0.4213538396014004,
+    "accept_gate": 1.5566984553137475
+  },
+  "timestamp_parse": "pandas.to_datetime(..., dayfirst=True)"
+}
