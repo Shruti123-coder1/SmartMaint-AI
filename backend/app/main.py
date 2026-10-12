@@ -76,11 +76,14 @@ async def health():
     }
 
 
-from app.routers import auth, users
+from app.routers import alerts, auth, machines, maintenance, users
 
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(users.router, prefix="/settings/users", tags=["users"])
+app.include_router(machines.router, prefix="/machines", tags=["machines"])
+app.include_router(alerts.router, prefix="/alerts", tags=["alerts"])
+app.include_router(maintenance.router, prefix="/maintenance", tags=["maintenance"])
 
 # More routers get included here in later phases, e.g.:
-# from app.routers import machines, alerts
-# app.include_router(machines.router, prefix="/machines", tags=["machines"])
+# from app.routers import reports
+# app.include_router(reports.router, prefix="/reports", tags=["reports"])
