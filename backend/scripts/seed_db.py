@@ -1,5 +1,5 @@
-
 import asyncio
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -37,9 +37,22 @@ def _machine_identity(machine_id: int) -> tuple[str, str, str]:
     return name, m_type, location
 
 
+_ISO_TS = re.compile(r"^\d{4}-\d{2}-\d{2}")
+
+
+def _parse_ts(ts):
+    """Raw source CSV uses day-first '01-01-2025 00:00'; the notebook's
+    target_final_results.csv uses ISO '2025-01-13 00:00:00'. Handle both
+    (dayfirst=True would swap day and month on ISO strings)."""
+    ts = str(ts)
+    if _ISO_TS.match(ts):
+        return pd.to_datetime(ts, format="ISO8601")
+    return pd.to_datetime(ts, dayfirst=True)
+
+
 def _to_iso(ts: str) -> str:
-    """Raw timestamps look like '01-01-2025 00:00' (day-first)."""
-    return pd.to_datetime(ts, dayfirst=True).tz_localize(timezone.utc).isoformat()
+    """Converts either timestamp style to a UTC ISO string."""
+    return _parse_ts(ts).tz_localize(timezone.utc).isoformat()
 
 
 # ---------------------------------------------------------------------
@@ -56,7 +69,7 @@ def load_source_df() -> pd.DataFrame:
 
 def load_target_df() -> pd.DataFrame:
     df = pd.read_csv(settings.TARGET_RESULTS_PATH)
-    df["timestamp_dt"] = pd.to_datetime(df["timestamp"], dayfirst=True)
+    df["timestamp_dt"] = pd.to_datetime(df["timestamp"].map(_parse_ts))
     df.sort_values(["machine_id", "timestamp_dt"], inplace=True)
     return df
 
@@ -86,7 +99,7 @@ def score_source_rows(df: pd.DataFrame) -> pd.DataFrame:
             }
             for _, row in recent.iterrows()
         ]
-        results = score_batch_dae_only(sensor_rows)
+        results = score_batch_dae_only(sensor_rows, domain="source")
 
         for (_, row), result in zip(recent.iterrows(), results):
             scored_rows.append(
