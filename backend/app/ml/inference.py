@@ -1,26 +1,5 @@
-"""
-Turns raw sensor readings into an anomaly score, severity, dominant sensor,
-and maintenance recommendation, using the domain-adapted DAE+GRU model.
+import math
 
-Pipeline (matches the notebook):
-    raw reading -> z = (raw - mu) / sd   (target-domain standardisation)
-    encoder -> latent Z (8) -> decoder -> reconstruction (5)
-    dae_error  = mean squared error(z, reconstruction)
-    dae_norm   = dae_error / dae_scale
-    GRU stage  : 10 consecutive latent vectors -> GRU autoencoder
-    gru_norm   = mean squared error / gru_scale
-    fused      = alpha * dae_norm + beta * gru_norm      (with >= 9 past readings)
-                 dae_norm                                (otherwise)
-    severity   : fused > T_critical -> Critical, > T_warning -> Warning, else Normal
-    dominant sensor = feature with the largest (error / feature_threshold)
-
-Nothing here loads files directly - it always goes through
-app.ml.loader.get_artifacts(), populated once at FastAPI startup.
-
-Note: dae_score / gru_score returned below are the NORMALISED scores
-(already divided by dae_scale / gru_scale), i.e. the numbers that are
-compared against the thresholds.
-"""
 import numpy as np
 
 from app.ml.loader import get_artifacts
@@ -36,17 +15,56 @@ def _scaler(artifacts: dict, domain: str):
     return artifacts["feature_scaler"]
 
 
-def _scale(artifacts: dict, sensor: dict, domain: str = "target") -> np.ndarray:
-    """Standardises one reading in the exact feature order used in training."""
-    features = _features(artifacts)
+def _typical_values(artifacts: dict, domain: str) -> np.ndarray:
+    """Typical (mean) value of each sensor for this domain, in feature order.
+    Target: DomainScaler.mu.  Source: StandardScaler.mean_."""
+    scaler = _scaler(artifacts, domain)
+    if hasattr(scaler, "mu"):
+        return np.asarray(scaler.mu, dtype=np.float64)
+    return np.asarray(scaler.mean_, dtype=np.float64)
+
+
+def _clean_value(value):
+    """Returns a finite float, or None if the value is missing/invalid."""
+    if value is None:
+        return None
     try:
-        row = [float(sensor[f]) for f in features]
-    except KeyError as exc:
-        raise KeyError(
-            f"sensor reading is missing required feature {exc}; "
-            f"expected: {features}"
-        ) from exc
-    return np.asarray(_scaler(artifacts, domain).transform([row])[0], dtype=np.float32)
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(number) or math.isinf(number):
+        return None
+    return number
+
+
+def _complete_reading(artifacts: dict, sensor: dict, domain: str):
+    """Returns (row, imputed) where row is the 5 sensor values in training
+    order with every gap filled, and imputed lists the sensors that were filled."""
+    features = _features(artifacts)
+    typical = _typical_values(artifacts, domain)
+
+    row, imputed = [], []
+    for i, name in enumerate(features):
+        value = _clean_value(sensor.get(name))
+        if value is None:
+            value = float(typical[i])
+            imputed.append(name)
+        row.append(value)
+
+    if len(imputed) == len(features):
+        raise ValueError(
+            "sensor reading has no valid values; expected at least one of: "
+            f"{features}"
+        )
+    return row, imputed
+
+
+def _scale(artifacts: dict, sensor: dict, domain: str = "target"):
+    """Standardises one reading in the exact feature order used in training.
+    Returns (scaled (5,), imputed feature names)."""
+    row, imputed = _complete_reading(artifacts, sensor, domain)
+    scaled = np.asarray(_scaler(artifacts, domain).transform([row])[0], dtype=np.float32)
+    return scaled, imputed
 
 
 def _dae_forward(artifacts: dict, scaled: np.ndarray):
@@ -92,20 +110,23 @@ def score_reading(sensor: dict, history: list[dict] | None = None,
                   domain: str = "target") -> dict:
     """
     sensor:  one reading {"temperature":..., "vibration":..., "humidity":...,
-             "pressure":..., "energy_consumption":...}
+             "pressure":..., "energy_consumption":...}. Missing / None / NaN
+             values are filled automatically (see module docstring).
     history: previous readings of the SAME machine (same shape), oldest
              first. Needs at least SEQ_LEN - 1 (= 9) entries for the GRU stage.
     domain:  "target" (default) or "source" (machines 1-25).
 
     Returns {"dae_score", "gru_score" | None, "anomaly_score", "severity",
-             "dominant_sensor", "recommendation", "used_gru"}
+             "dominant_sensor", "recommendation", "used_gru",
+             "imputed_features"}
     """
     artifacts = get_artifacts()
     thresholds = artifacts["thresholds"]
     seq_len = artifacts["model_config"]["sequence_length"]
     alpha, beta = thresholds["dae_weight"], thresholds["gru_weight"]
 
-    scaled = _scale(artifacts, sensor, domain).reshape(1, -1)
+    scaled, imputed = _scale(artifacts, sensor, domain)
+    scaled = scaled.reshape(1, -1)
     latent, sq_err = _dae_forward(artifacts, scaled)
     dae_norm = float(sq_err.mean()) / thresholds["dae_scale"]
     dominant = _dominant_sensor(artifacts, sq_err[0])
@@ -113,7 +134,9 @@ def score_reading(sensor: dict, history: list[dict] | None = None,
     gru_norm = None
     used_gru = False
     if history and len(history) >= seq_len - 1:
-        past = np.vstack([_scale(artifacts, r, domain) for r in history[-(seq_len - 1):]])
+        past = np.vstack(
+            [_scale(artifacts, r, domain)[0] for r in history[-(seq_len - 1):]]
+        )
         past_latent, _ = _dae_forward(artifacts, past)
         sequence = np.vstack([past_latent, latent])          # (10, 8)
         gru_norm = _gru_norm_score(artifacts, sequence)
@@ -129,6 +152,7 @@ def score_reading(sensor: dict, history: list[dict] | None = None,
         "dominant_sensor": dominant,
         "recommendation": _recommendation(artifacts, dominant),
         "used_gru": used_gru,
+        "imputed_features": imputed,
     }
 
 
@@ -136,6 +160,7 @@ def score_batch_dae_only(sensor_rows: list[dict], domain: str = "target") -> lis
     """
     Fast bulk path (used by scripts/seed_db.py): many readings through the DAE
     in a few batched predict() calls. No GRU stage (DAE-only fallback).
+    Missing values are filled the same way as in score_reading().
     Returns one dict per row, same shape as score_reading().
     """
     if not sensor_rows:
@@ -143,16 +168,16 @@ def score_batch_dae_only(sensor_rows: list[dict], domain: str = "target") -> lis
 
     artifacts = get_artifacts()
     thresholds = artifacts["thresholds"]
-    features = _features(artifacts)
 
-    matrix = np.array([[float(row[f]) for f in features] for row in sensor_rows])
+    completed = [_complete_reading(artifacts, row, domain) for row in sensor_rows]
+    matrix = np.array([row for row, _ in completed], dtype=np.float64)
     scaled = np.asarray(_scaler(artifacts, domain).transform(matrix), dtype=np.float32)
 
     _, sq_err = _dae_forward(artifacts, scaled)             # (N, 5)
     dae_norm = sq_err.mean(axis=1) / thresholds["dae_scale"]
 
     results = []
-    for i in range(len(sensor_rows)):
+    for i, (_, imputed) in enumerate(completed):
         score = float(dae_norm[i])
         dominant = _dominant_sensor(artifacts, sq_err[i])
         results.append(
@@ -164,6 +189,7 @@ def score_batch_dae_only(sensor_rows: list[dict], domain: str = "target") -> lis
                 "dominant_sensor": dominant,
                 "recommendation": _recommendation(artifacts, dominant),
                 "used_gru": False,
+                "imputed_features": imputed,
             }
         )
     return results
