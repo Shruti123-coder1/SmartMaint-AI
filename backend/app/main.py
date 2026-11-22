@@ -36,6 +36,9 @@ async def lifespan(app: FastAPI):
     yield
 
     # --- shutdown ---
+    from app.simulator import hub
+
+    await hub.shutdown()
     await close_db()
 
 
@@ -76,14 +79,15 @@ async def health():
     }
 
 
-from app.routers import alerts, auth, machines, maintenance, users
+from app.routers import alerts, auth, machines, maintenance, model_insights, reports, users, ws_live
 
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(users.router, prefix="/settings/users", tags=["users"])
 app.include_router(machines.router, prefix="/machines", tags=["machines"])
 app.include_router(alerts.router, prefix="/alerts", tags=["alerts"])
 app.include_router(maintenance.router, prefix="/maintenance", tags=["maintenance"])
+app.include_router(reports.router, prefix="/reports", tags=["reports"])
+app.include_router(model_insights.router, prefix="/model", tags=["model"])
+app.include_router(ws_live.router, prefix="/ws", tags=["live"])
 
-# More routers get included here in later phases, e.g.:
-# from app.routers import reports
-# app.include_router(reports.router, prefix="/reports", tags=["reports"])
+# All routers are registered above.
