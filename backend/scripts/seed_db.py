@@ -275,12 +275,25 @@ async def seed_alerts_and_maintenance(
 
 
 async def seed_model_metadata(db: AsyncIOMotorDatabase):
+    """One document for GET /model/insights. DA before/after numbers come from
+    before_after_DA_comparison.csv and the validation table from
+    strict_multiseed_results.csv - both written by the notebook's current run
+    (the old domain_adaptation_metrics.json is no longer used)."""
     from app.ml.loader import get_artifacts
 
     artifacts = get_artifacts()
     model_config = artifacts["model_config"]
     thresholds = artifacts["thresholds"]
-    da_metrics = artifacts["da_metrics"]
+    da = artifacts["da_comparison"]
+    validation = artifacts["validation"]
+    if da is None or validation is None:
+        raise FileNotFoundError(
+            "before_after_DA_comparison.csv and strict_multiseed_results.csv must be "
+            "in ml_artifacts/ (run the notebook's STEP 53 and STEP 55 cells)."
+        )
+
+    before, after = da["before"], da["after"]
+    mmd_improvement = (before["MMD"] - after["MMD"]) / before["MMD"] * 100.0
 
     doc = {
         "features": model_config["features"],
@@ -293,16 +306,15 @@ async def seed_model_metadata(db: AsyncIOMotorDatabase):
             "warning": thresholds["warning_threshold"],
             "critical": thresholds["critical_threshold"],
         },
-        "before_da": {
-            "MMD": da_metrics["MMD_before"],
-            "Domain_Acc": da_metrics["Domain_accuracy_before"],
-        },
-        "after_da": {
-            "MMD": da_metrics["MMD_after"],
-            "Domain_Acc": da_metrics["Domain_accuracy_after"],
-        },
-        "domain_adaptation_success": da_metrics["DA_success"],
-        "mmd_improvement_percent": da_metrics["MMD_improvement_percent"],
+        "before_da": before,
+        "after_da": after,
+        # "success" = the adapted model detects better AND the domains moved closer.
+        "domain_adaptation_success": bool(
+            after["F1"] > before["F1"] and after["MMD"] < before["MMD"]
+        ),
+        "mmd_improvement_percent": mmd_improvement,
+        "validation": validation["rows"],
+        "validation_seeds": validation["seeds"],
     }
 
     await db.model_metadata.delete_many({})
