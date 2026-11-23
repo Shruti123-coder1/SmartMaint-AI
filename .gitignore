@@ -9,3 +9,10 @@ node_modules/
 backend/ml_artifacts_backup/
 *.bak
 backend/notebooks/*.csv
+
+backend/ml_artifacts_backup/
+*.bak
+backend/notebooks/*.csv
+frontend/dist/
+frontend/node_modules/
+.env
