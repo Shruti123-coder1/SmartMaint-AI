@@ -1,6 +1,8 @@
-import { useState } from "react";
-import type { Alert, Role, Screen } from "../types";
-import { ALERTS } from "../data/mockData";
+import { Fragment, useState } from "react";
+import type { Role, Screen } from "../types";
+import { useData } from "../context/DataContext";
+import { ErrorBlock, LoadingBlock } from "../components/Feedback";
+import { fmtDateTime } from "../lib/format";
 import StatusBadge from "../components/StatusBadge";
 
 interface AlertsProps {
@@ -11,7 +13,8 @@ interface AlertsProps {
 }
 
 export default function Alerts({ role, selectedMachineId, onSelectMachine, onNavigate }: AlertsProps) {
-  const [alerts, setAlerts] = useState<Alert[]>(ALERTS);
+  const { alerts: data } = useData();
+  const alerts = data.items;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState<"all" | "critical" | "warning" | "info">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "acknowledged" | "resolved">("all");
@@ -21,8 +24,8 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
     (statusFilter === "all" || a.status === statusFilter)
   );
 
-  const acknowledge = (id: string) => setAlerts(prev => prev.map(a => a.id === id ? { ...a, status: "acknowledged" } : a));
-  const resolve = (id: string) => setAlerts(prev => prev.map(a => a.id === id ? { ...a, status: "resolved" } : a));
+  const acknowledge = (id: string) => void data.updateStatus(id, "acknowledged");
+  const resolve = (id: string) => void data.updateStatus(id, "resolved");
 
   const counts = {
     open: alerts.filter(a => a.status === "open").length,
@@ -32,8 +35,11 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6" style={{ background: "#f1f5f9" }}>
+    <div className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 lg:p-6" style={{ background: "#f1f5f9" }}>
       <div className="max-w-[1100px] mx-auto space-y-4">
+
+        {data.error && <ErrorBlock message={data.error} onRetry={data.refresh} />}
+        {data.actionError && <ErrorBlock message={data.actionError} />}
 
         {/* Summary cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -77,10 +83,10 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
 
         {/* Alerts table */}
         <div className="bg-white rounded-xl border shadow-sm overflow-hidden" style={{ borderColor: "#e2e8f0" }}>
-          <table className="w-full text-sm">
+          <div className="hidden md:block overflow-x-auto"><table className="min-w-[780px] w-full text-sm">
             <thead>
               <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
-                {["Timestamp", "Machine", "Severity", "Failure Type", "Status", "Actions"].map(h => (
+                {["Timestamp (UTC)", "Machine", "Severity", "Failure Type", "Status", "Actions"].map(h => (
                   <th key={h} className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">{h}</th>
                 ))}
               </tr>
@@ -90,9 +96,8 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
                 const expanded = expandedId === a.id;
                 const highlighted = a.machineId === selectedMachineId;
                 return (
-                  <>
+                  <Fragment key={a.id}>
                     <tr
-                      key={a.id}
                       className="border-b cursor-pointer transition-colors"
                       style={{
                         borderColor: "#f1f5f9",
@@ -100,7 +105,7 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
                       }}
                       onClick={() => setExpandedId(expanded ? null : a.id)}
                     >
-                      <td className="px-4 py-3 font-mono text-[11px] text-slate-500">{a.timestamp}</td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">{fmtDateTime(a.timestamp)}</td>
                       <td className="px-4 py-3">
                         <div className="text-xs font-semibold text-slate-800">{a.machineName}</div>
                         <div className="text-[10px] text-slate-400 font-mono">{a.machineId}</div>
@@ -117,6 +122,7 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
                           >Live →</button>
                           {role === "admin" && a.status === "open" && (
                             <button
+                              disabled={data.busyId === a.id}
                               onClick={e => { e.stopPropagation(); acknowledge(a.id); }}
                               className="text-[11px] font-medium px-2 py-1 rounded-md transition-colors"
                               style={{ color: "#f59e0b", background: "rgba(245,158,11,0.08)" }}
@@ -124,6 +130,7 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
                           )}
                           {role === "admin" && a.status !== "resolved" && (
                             <button
+                              disabled={data.busyId === a.id}
                               onClick={e => { e.stopPropagation(); resolve(a.id); }}
                               className="text-[11px] font-medium px-2 py-1 rounded-md transition-colors"
                               style={{ color: "#22c55e", background: "rgba(34,197,94,0.08)" }}
@@ -134,7 +141,7 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
                       </td>
                     </tr>
                     {expanded && (
-                      <tr key={`${a.id}-exp`} style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                      <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
                         <td colSpan={6} className="px-5 py-3">
                           <div className="flex items-start gap-3">
                             <div className="size-1.5 rounded-full mt-1.5 shrink-0" style={{ background: a.severity === "critical" ? "#ef4444" : "#f59e0b" }} />
@@ -150,12 +157,20 @@ export default function Alerts({ role, selectedMachineId, onSelectMachine, onNav
                         </td>
                       </tr>
                     )}
-                  </>
+                  </Fragment>
                 );
               })}
             </tbody>
-          </table>
-          {filtered.length === 0 && <div className="py-10 text-center text-sm text-slate-400">No alerts match the current filters.</div>}
+          </table></div>
+          <div className="md:hidden divide-y divide-slate-100">
+            {filtered.map(a => <article key={a.id} className="p-4 space-y-3" style={{ background: a.machineId === selectedMachineId ? "rgba(8,145,178,0.04)" : "white" }}>
+              <div className="flex items-start justify-between gap-3"><div><div className="text-sm font-semibold text-slate-800">{a.machineName}</div><div className="font-mono text-[11px] text-slate-400">{a.machineId} · {fmtDateTime(a.timestamp)}</div></div><StatusBadge status={a.severity} /></div>
+              <div className="text-xs text-slate-600">{a.failureType}</div><div className="flex items-center justify-between gap-2"><StatusBadge status={a.status} /><div className="flex gap-2"><button onClick={() => { onSelectMachine(a.machineId); onNavigate("livemonitor"); }} className="min-h-10 px-3 rounded-md text-xs font-medium" style={{ color: "#0891b2", background: "rgba(8,145,178,0.08)" }}>Live →</button>{role === "admin" && a.status === "open" && <button onClick={() => acknowledge(a.id)} className="min-h-10 px-3 rounded-md text-xs font-medium" style={{ color: "#f59e0b", background: "rgba(245,158,11,0.08)" }}>Ack</button>}</div></div>
+              {expandedId === a.id && <p className="text-xs leading-relaxed text-slate-600">{a.description}</p>}<button onClick={() => setExpandedId(expandedId === a.id ? null : a.id)} className="text-xs font-medium text-cyan-600">{expandedId === a.id ? "Hide details" : "Show details"}</button>
+            </article>)}
+          </div>
+          {data.loading && alerts.length === 0 && <LoadingBlock label="Loading alerts..." />}
+          {!data.loading && filtered.length === 0 && <div className="py-10 text-center text-sm text-slate-400">No alerts match the current filters.</div>}
         </div>
 
       </div>

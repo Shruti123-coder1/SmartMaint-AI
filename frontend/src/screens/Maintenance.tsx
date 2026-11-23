@@ -1,6 +1,7 @@
-import { useState } from "react";
-import type { MaintenanceItem, Screen } from "../types";
-import { MAINTENANCE_ITEMS } from "../data/mockData";
+import type { Screen } from "../types";
+import { useData } from "../context/DataContext";
+import { ErrorBlock, LoadingBlock } from "../components/Feedback";
+import { fmtDate } from "../lib/format";
 import StatusBadge from "../components/StatusBadge";
 
 interface MaintenanceProps {
@@ -9,10 +10,11 @@ interface MaintenanceProps {
 }
 
 export default function Maintenance({ onSelectMachine, onNavigate }: MaintenanceProps) {
-  const [items, setItems] = useState<MaintenanceItem[]>(MAINTENANCE_ITEMS);
+  const { maintenance: data } = useData();
+  const items = data.items;
 
-  const schedule = (id: string) => setItems(prev => prev.map(m => m.id === id ? { ...m, status: "scheduled" } : m));
-  const complete = (id: string) => setItems(prev => prev.map(m => m.id === id ? { ...m, status: "completed" } : m));
+  const schedule = (id: string) => void data.updateStatus(id, "scheduled");
+  const complete = (id: string) => void data.updateStatus(id, "completed");
 
   const byRisk = (r: string) => items.filter(m => m.risk === r && m.status !== "completed");
   const completed = items.filter(m => m.status === "completed");
@@ -68,7 +70,7 @@ export default function Maintenance({ onSelectMachine, onNavigate }: Maintenance
                 {/* Due date */}
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-400">Due Date</span>
-                  <span className="font-mono font-semibold text-slate-700">{m.dueDate}</span>
+                  <span className="font-mono font-semibold text-slate-700">{fmtDate(m.dueDate)}</span>
                 </div>
 
                 {/* Actions */}
@@ -83,6 +85,7 @@ export default function Maintenance({ onSelectMachine, onNavigate }: Maintenance
 
                   {m.status === "pending" && (
                     <button
+                      disabled={data.busyId === m.id}
                       onClick={() => schedule(m.id)}
                       className="flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors text-white"
                       style={{ background: badgeColor }}
@@ -92,6 +95,7 @@ export default function Maintenance({ onSelectMachine, onNavigate }: Maintenance
                   )}
                   {m.status === "scheduled" && (
                     <button
+                      disabled={data.busyId === m.id}
                       onClick={() => complete(m.id)}
                       className="flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors text-white"
                       style={{ background: "#22c55e" }}
@@ -116,11 +120,15 @@ export default function Maintenance({ onSelectMachine, onNavigate }: Maintenance
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6" style={{ background: "#f1f5f9" }}>
+    <div className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 lg:p-6" style={{ background: "#f1f5f9" }}>
       <div className="max-w-[1400px] mx-auto">
 
+        {data.error && <div className="mb-4"><ErrorBlock message={data.error} onRetry={data.refresh} /></div>}
+        {data.actionError && <div className="mb-4"><ErrorBlock message={data.actionError} /></div>}
+        {data.loading && items.length === 0 && <LoadingBlock label="Loading maintenance items..." />}
+
         {/* Summary bar */}
-        <div className="grid grid-cols-3 gap-4 mb-6">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-6">
           {[
             { label: "High Risk",   value: byRisk("high").length,   color: "#ef4444", bg: "rgba(239,68,68,0.08)" },
             { label: "Medium Risk", value: byRisk("medium").length, color: "#f59e0b", bg: "rgba(245,158,11,0.08)" },

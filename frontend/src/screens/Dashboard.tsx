@@ -1,6 +1,9 @@
 import React from "react";
-import type { Machine, Screen } from "../types";
-import { MACHINES, ALERTS, ANOMALY_TREND_24H } from "../data/mockData";
+import type { Screen } from "../types";
+import { useData } from "../context/DataContext";
+import { useAnomalyTrend } from "../hooks/useModelMetrics";
+import { ErrorBlock, LoadingBlock, EmptyBlock } from "../components/Feedback";
+import { fmtDate, fmtDateTime, fmtScore } from "../lib/format";
 import StatusBadge from "../components/StatusBadge";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 
@@ -17,13 +20,6 @@ const STATUS_DOT: Record<string, string> = {
   critical: "#ef4444",
   idle: "#94a3b8",
 };
-
-const kpis = [
-  { label: "Total Machines",   value: "50",  sub: "All zones",          icon: "⚙", color: "#0891b2", bg: "rgba(8,145,178,0.08)"  },
-  { label: "Running Normal",   value: "31",  sub: "62% of fleet",       icon: "✓", color: "#22c55e", bg: "rgba(34,197,94,0.08)"   },
-  { label: "Active Alerts",    value: "4",   sub: "2 critical",          icon: "⚠", color: "#ef4444", bg: "rgba(239,68,68,0.08)"   },
-  { label: "Maintenance Due",  value: "5",   sub: "Next: Sep 4",         icon: "🔧", color: "#f59e0b", bg: "rgba(245,158,11,0.08)"  },
-];
 
 const KPI_ICONS: Record<string, React.ReactElement> = {
   "⚙": <svg viewBox="0 0 20 20" fill="currentColor" className="size-5"><path fillRule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clipRule="evenodd" /></svg>,
@@ -49,14 +45,38 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 };
 
 export default function Dashboard({ selectedMachineId, onSelectMachine, onNavigate }: DashboardProps) {
-  const recentAlerts = ALERTS.slice(0, 5);
+  const { machines, alerts, maintenance } = useData();
+  const trend = useAnomalyTrend(24);
+
+  const machineList = machines.items;
+  const recentAlerts = alerts.items.slice(0, 5); // the backend sends the newest first
+  const normalCount = machineList.filter((m) => m.status === "normal").length;
+  const openAlerts = alerts.items.filter((a) => a.status === "open");
+  const openCritical = openAlerts.filter((a) => a.severity === "critical").length;
+  const dueItems = maintenance.items.filter((m) => m.status !== "completed");
+  const nextDue = dueItems.map((m) => m.dueDate).sort()[0];
+  const sourceCount = machineList.filter((m) => m.location.toLowerCase().startsWith("source")).length;
+
+  const kpis = [
+    { label: "Total Machines",  value: String(machineList.length), sub: `${sourceCount} source · ${machineList.length - sourceCount} target domain`, icon: "⚙", color: "#0891b2", bg: "rgba(8,145,178,0.08)" },
+    { label: "Running Normal",  value: String(normalCount), sub: machineList.length ? `${Math.round((normalCount / machineList.length) * 100)}% of fleet` : "-", icon: "✓", color: "#22c55e", bg: "rgba(34,197,94,0.08)" },
+    { label: "Open Alerts",     value: String(openAlerts.length), sub: `${openCritical} critical`, icon: "⚠", color: "#ef4444", bg: "rgba(239,68,68,0.08)" },
+    { label: "Maintenance Due", value: String(dueItems.length), sub: nextDue ? `Next: ${fmtDate(nextDue)}` : "Nothing pending", icon: "🔧", color: "#f59e0b", bg: "rgba(245,158,11,0.08)" },
+  ];
+
+  // Hour labels for the trend chart: "2025-03-11T09:00" -> "03-11 09h"
+  const trendData = (trend.data ?? []).map((t) => ({ ...t, label: `${t.hour.slice(5, 10)} ${t.hour.slice(11, 13)}h` }));
+
+  if (machines.loading && machineList.length === 0) return <div className="flex-1"><LoadingBlock label="Loading fleet..." /></div>;
 
   return (
-    <div className="flex-1 overflow-y-auto p-6" style={{ background: "#f1f5f9" }}>
+    <div className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 lg:p-6" style={{ background: "#f1f5f9" }}>
       <div className="max-w-[1400px] mx-auto space-y-5">
 
+        {machines.error && <ErrorBlock message={machines.error} onRetry={machines.refresh} />}
+
         {/* KPI row */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {kpis.map(k => (
             <div key={k.label} className="bg-white rounded-xl p-4 border flex items-start gap-3.5 shadow-sm" style={{ borderColor: "#e2e8f0" }}>
               <div className="size-10 rounded-lg flex items-center justify-center shrink-0" style={{ background: k.bg, color: k.color }}>
@@ -78,22 +98,22 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
             <div className="px-5 py-4 border-b flex items-center justify-between" style={{ borderColor: "#f1f5f9" }}>
               <div>
                 <h2 className="text-sm font-semibold text-slate-800">Fleet Health Grid</h2>
-                <p className="text-xs text-slate-400 mt-0.5">50 machines — click to open Live Monitor</p>
+                <p className="text-xs text-slate-400 mt-0.5">{machineList.length} machines — click to open Live Monitor</p>
               </div>
               <div className="flex items-center gap-3 text-[10px] text-slate-500">
-                {[["normal","#22c55e","Normal"],["warning","#f59e0b","Warning"],["critical","#ef4444","Critical"],["idle","#94a3b8","Idle"]].map(([k,c,l]) => (
+                {[["normal","#22c55e","Normal"],["warning","#f59e0b","Warning"],["critical","#ef4444","Critical"]].map(([k,c,l]) => (
                   <span key={k} className="flex items-center gap-1">
                     <span className="size-2 rounded-full" style={{ background: c as string }} />{l}
                   </span>
                 ))}
               </div>
             </div>
-            <div className="p-4 grid gap-1.5" style={{ gridTemplateColumns: "repeat(10, 1fr)" }}>
-              {MACHINES.map(m => (
+            <div className="p-3 sm:p-4 grid grid-cols-5 sm:grid-cols-7 md:grid-cols-10 gap-1.5">
+              {machineList.map(m => (
                 <button
                   key={m.id}
                   onClick={() => { onSelectMachine(m.id); onNavigate("livemonitor"); }}
-                  title={`${m.id} — ${m.name}\nStatus: ${m.status}\nAnomaly: ${(m.anomalyScore * 100).toFixed(0)}%`}
+                  title={`${m.id} — ${m.name}\nStatus: ${m.status}\nAnomaly score: ${fmtScore(m.anomalyScore)}`}
                   className="group relative aspect-square rounded-md flex flex-col items-center justify-center transition-all duration-150 hover:scale-110 hover:shadow-md hover:z-10"
                   style={{
                     background: m.status === "normal" ? "rgba(34,197,94,0.1)" : m.status === "warning" ? "rgba(245,158,11,0.1)" : m.status === "critical" ? "rgba(239,68,68,0.1)" : "rgba(148,163,184,0.1)",
@@ -115,7 +135,9 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
               <h2 className="text-sm font-semibold text-slate-800">Recent Alerts</h2>
               <button className="text-xs font-medium" style={{ color: "#0891b2" }} onClick={() => onNavigate("alerts")}>View all →</button>
             </div>
-            <div className="flex-1 divide-y overflow-y-auto" style={{ borderColor: "#f8fafc" }}>
+            <div className="flex-1 divide-y divide-slate-100 overflow-y-auto" style={{ borderColor: "#f8fafc" }}>
+              {alerts.loading && recentAlerts.length === 0 && <LoadingBlock />}
+              {!alerts.loading && recentAlerts.length === 0 && <EmptyBlock>No alerts.</EmptyBlock>}
               {recentAlerts.map(a => (
                 <div
                   key={a.id}
@@ -127,7 +149,7 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
                     <StatusBadge status={a.severity} />
                   </div>
                   <div className="text-[11px] text-slate-500">{a.machineName} · {a.machineId}</div>
-                  <div className="text-[10px] text-slate-400 font-mono mt-0.5">{a.timestamp}</div>
+                  <div className="text-[10px] text-slate-400 font-mono mt-0.5">{fmtDateTime(a.timestamp)}</div>
                 </div>
               ))}
             </div>
@@ -138,11 +160,12 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
         <div className="bg-white rounded-xl border shadow-sm" style={{ borderColor: "#e2e8f0" }}>
           <div className="px-5 py-4 border-b" style={{ borderColor: "#f1f5f9" }}>
             <h2 className="text-sm font-semibold text-slate-800">24-Hour Anomaly Trend</h2>
-            <p className="text-xs text-slate-400 mt-0.5">Fleet-wide anomaly and warning events per hour — today</p>
+            <p className="text-xs text-slate-400 mt-0.5">Fleet-wide readings above the warning / critical threshold, per hour — the 24 most recent hours of data</p>
           </div>
-          <div className="p-4 chart-container" style={{ height: 180 }}>
+          {trend.error && <div className="p-4"><ErrorBlock message={trend.error} onRetry={trend.refresh} /></div>}
+          <div className="p-3 sm:p-4 chart-container h-44 sm:h-[180px]">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={ANOMALY_TREND_24H} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
+              <AreaChart data={trendData} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
                 <defs>
                   <linearGradient id="critGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#ef4444" stopOpacity={0.25} />
@@ -154,8 +177,8 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
                   </linearGradient>
                 </defs>
                 <CartesianGrid vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="hour" tick={{ fontSize: 10, fill: "#94a3b8", fontFamily: "JetBrains Mono" }} tickLine={false} axisLine={false} interval={3} />
-                <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} tickLine={false} axisLine={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#94a3b8", fontFamily: "JetBrains Mono" }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />
+                <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} tickLine={false} axisLine={false} allowDecimals={false} />
                 <Tooltip content={<CustomTooltip />} />
                 <Area type="monotone" dataKey="warnings" name="Warnings" stroke="#f59e0b" strokeWidth={1.5} fill="url(#warnGrad)" dot={false} />
                 <Area type="monotone" dataKey="anomalies" name="Anomalies" stroke="#ef4444" strokeWidth={2} fill="url(#critGrad)" dot={false} />

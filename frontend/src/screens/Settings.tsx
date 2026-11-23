@@ -1,167 +1,163 @@
-import { useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { api } from "../lib/api";
+import { useUsers } from "../hooks/useUsers";
+import { useModelInsights } from "../hooks/useModelMetrics";
+import { ErrorBlock, LoadingBlock } from "../components/Feedback";
+import { featureLabel } from "../lib/format";
+import type { HealthInfo, Role } from "../types";
 
-const INITIAL_USERS = [
-  { id: 1, name: "Alice Chen",    email: "a.chen@plant.io",   role: "admin" as const,    active: true },
-  { id: 2, name: "Marcus Webb",  email: "m.webb@plant.io",    role: "operator" as const, active: true },
-  { id: 3, name: "Priya Rao",    email: "p.rao@plant.io",     role: "operator" as const, active: true },
-  { id: 4, name: "James Okoye",  email: "j.okoye@plant.io",   role: "admin" as const,    active: false },
-  { id: 5, name: "Sandra Liu",   email: "s.liu@plant.io",     role: "operator" as const, active: true },
-];
-
-export default function Settings() {
-  const [tempThresholdWarn, setTempThresholdWarn] = useState(75);
-  const [tempThresholdCrit, setTempThresholdCrit] = useState(90);
-  const [anomalyThreshold, setAnomalyThreshold] = useState(40);
-  const [vibThreshold, setVibThreshold] = useState(5);
-  const [users, setUsers] = useState(INITIAL_USERS);
-  const [notifs, setNotifs] = useState({
-    emailCritical: true,
-    emailWarning: false,
-    smsCritical: true,
-    maintenanceDue: true,
-    modelDrift: false,
-    weeklyReport: true,
-  });
-
-  const toggleRole = (id: number) => {
-    setUsers(prev => prev.map(u => u.id === id ? { ...u, role: u.role === "admin" ? "operator" : "admin" } : u));
-  };
-  const toggleActive = (id: number) => {
-    setUsers(prev => prev.map(u => u.id === id ? { ...u, active: !u.active } : u));
-  };
-
-  const ThresholdSlider = ({ label, value, min, max, unit, onChange, warnColor }: { label: string; value: number; min: number; max: number; unit: string; onChange: (v: number) => void; warnColor?: string }) => (
-    <div>
-      <div className="flex items-center justify-between mb-1.5">
-        <label className="text-xs font-medium text-slate-700">{label}</label>
-        <span className="font-mono text-sm font-bold" style={{ color: warnColor ?? "#0891b2" }}>{value}{unit}</span>
+function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+  return (
+    <div className="bg-white rounded-xl border shadow-sm overflow-hidden" style={{ borderColor: "#e2e8f0" }}>
+      <div className="px-5 py-4 border-b" style={{ borderColor: "#f1f5f9" }}>
+        <h2 className="text-sm font-semibold text-slate-800">{title}</h2>
+        {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
       </div>
-      <input
-        type="range" min={min} max={max} value={value}
-        onChange={e => onChange(Number(e.target.value))}
-        className="w-full h-1.5 rounded-full appearance-none cursor-pointer"
-        style={{ background: `linear-gradient(to right, ${warnColor ?? "#0891b2"} 0%, ${warnColor ?? "#0891b2"} ${((value - min) / (max - min)) * 100}%, #e2e8f0 ${((value - min) / (max - min)) * 100}%, #e2e8f0 100%)` }}
-      />
-      <div className="flex justify-between text-[10px] text-slate-400 mt-1">
-        <span>{min}{unit}</span><span>{max}{unit}</span>
-      </div>
+      {children}
     </div>
   );
+}
+
+export default function Settings() {
+  const users = useUsers();
+  const insights = useModelInsights();
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<Role>("operator");
+  const [created, setCreated] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.health().then(setHealth).catch((err: Error) => setHealthError(err.message));
+  }, []);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    setCreated(null);
+    const ok = await users.create({ email: email.trim(), password, role });
+    if (ok) {
+      setCreated(`User ${email.trim()} created.`);
+      setEmail("");
+      setPassword("");
+    }
+  };
+
+  const t = insights.data?.thresholds;
+  const w = insights.data?.fusion_weights;
 
   return (
-    <div className="flex-1 overflow-y-auto p-6" style={{ background: "#f1f5f9" }}>
+    <div className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 lg:p-6" style={{ background: "#f1f5f9" }}>
       <div className="max-w-[900px] mx-auto space-y-5">
 
-        {/* Thresholds */}
-        <div className="bg-white rounded-xl border shadow-sm" style={{ borderColor: "#e2e8f0" }}>
-          <div className="px-5 py-4 border-b" style={{ borderColor: "#f1f5f9" }}>
-            <h2 className="text-sm font-semibold text-slate-800">Alert Thresholds</h2>
-            <p className="text-xs text-slate-400 mt-0.5">Adjust sensor and model thresholds for anomaly detection</p>
-          </div>
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <ThresholdSlider label="Temperature Warning" value={tempThresholdWarn} min={50} max={85} unit="°C" onChange={setTempThresholdWarn} warnColor="#f59e0b" />
-            <ThresholdSlider label="Temperature Critical" value={tempThresholdCrit} min={70} max={110} unit="°C" onChange={setTempThresholdCrit} warnColor="#ef4444" />
-            <ThresholdSlider label="Anomaly Score Threshold" value={anomalyThreshold} min={10} max={80} unit="%" onChange={setAnomalyThreshold} warnColor="#0891b2" />
-            <ThresholdSlider label="Vibration Warning" value={vibThreshold} min={1} max={12} unit=" mm/s" onChange={setVibThreshold} warnColor="#f59e0b" />
-          </div>
-          <div className="px-5 pb-4">
-            <button className="px-4 py-2 rounded-lg text-sm font-semibold text-white transition-opacity hover:opacity-90" style={{ background: "#0891b2" }}>
-              Save Thresholds
-            </button>
-          </div>
-        </div>
-
-        {/* Notifications */}
-        <div className="bg-white rounded-xl border shadow-sm" style={{ borderColor: "#e2e8f0" }}>
-          <div className="px-5 py-4 border-b" style={{ borderColor: "#f1f5f9" }}>
-            <h2 className="text-sm font-semibold text-slate-800">Notification Settings</h2>
-          </div>
-          <div className="p-5 space-y-0 divide-y" style={{ borderColor: "#f8fafc" }}>
-            {([
-              { key: "emailCritical", label: "Email on Critical Alerts", desc: "Immediate email when anomaly score > critical threshold" },
-              { key: "emailWarning",  label: "Email on Warnings",         desc: "Email when anomaly score enters warning zone" },
-              { key: "smsCritical",   label: "SMS on Critical Alerts",    desc: "SMS to on-call engineers for critical events" },
-              { key: "maintenanceDue",label: "Maintenance Due Reminders", desc: "Alert 48h and 24h before scheduled maintenance" },
-              { key: "modelDrift",    label: "Model Drift Alerts",        desc: "Alert when model performance degrades beyond threshold" },
-              { key: "weeklyReport",  label: "Weekly Report Email",       desc: "Automated weekly summary every Monday 08:00" },
-            ] as { key: keyof typeof notifs; label: string; desc: string }[]).map(n => (
-              <div key={n.key} className="flex items-center justify-between py-3">
-                <div>
-                  <div className="text-xs font-medium text-slate-800">{n.label}</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">{n.desc}</div>
-                </div>
-                <button
-                  onClick={() => setNotifs(prev => ({ ...prev, [n.key]: !prev[n.key] }))}
-                  className="shrink-0 relative w-10 h-5 rounded-full transition-all duration-200"
-                  style={{ background: notifs[n.key] ? "#0891b2" : "#e2e8f0" }}
-                >
-                  <span
-                    className="absolute top-0.5 size-4 rounded-full bg-white shadow transition-all duration-200"
-                    style={{ left: notifs[n.key] ? "calc(100% - 18px)" : "2px" }}
-                  />
-                </button>
+        {/* Model thresholds (read-only) */}
+        <Card title="Model Thresholds" subtitle="Calibrated by the training notebook - read-only here">
+          {insights.error && <div className="p-5"><ErrorBlock message={insights.error} onRetry={insights.refresh} /></div>}
+          {insights.loading && <LoadingBlock />}
+          {t && w && insights.data && (
+            <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-5 text-xs">
+              <div>
+                <div className="text-slate-400 mb-1">Warning threshold (anomaly score)</div>
+                <div className="font-mono text-lg font-bold" style={{ color: "#f59e0b" }}>{t.warning.toFixed(3)}</div>
               </div>
-            ))}
-          </div>
-        </div>
-
-        {/* User management */}
-        <div className="bg-white rounded-xl border shadow-sm overflow-hidden" style={{ borderColor: "#e2e8f0" }}>
-          <div className="px-5 py-4 border-b flex items-center justify-between" style={{ borderColor: "#f1f5f9" }}>
-            <div>
-              <h2 className="text-sm font-semibold text-slate-800">User & Role Management</h2>
-              <p className="text-xs text-slate-400 mt-0.5">{users.filter(u => u.active).length} active users</p>
+              <div>
+                <div className="text-slate-400 mb-1">Critical threshold (anomaly score)</div>
+                <div className="font-mono text-lg font-bold" style={{ color: "#ef4444" }}>{t.critical.toFixed(3)}</div>
+              </div>
+              <div>
+                <div className="text-slate-400 mb-1">Score fusion</div>
+                <div className="font-mono text-slate-700">{w.dae} × DAE + {w.gru} × GRU (sequence of {insights.data.sequence_length} readings)</div>
+              </div>
+              <div>
+                <div className="text-slate-400 mb-1">Sensors used by the model</div>
+                <div className="text-slate-700">{insights.data.features.map(featureLabel).join(", ")}</div>
+              </div>
+              <p className="sm:col-span-2 text-[11px] leading-relaxed text-slate-400">
+                The score is the denoising autoencoder's reconstruction error (and the GRU's temporal error) divided by a scale learned from
+                normal data. Changing the thresholds means recalibrating the model in the notebook and re-exporting it.
+              </p>
             </div>
-            <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: "#0891b2" }}>
-              + Invite User
-            </button>
+          )}
+        </Card>
+
+        {/* System status */}
+        <Card title="System Status" subtitle="Live check of the backend (GET /health)">
+          <div className="p-5 text-xs space-y-2">
+            {healthError && <ErrorBlock message={healthError} />}
+            {health && (
+              <>
+                <div className="flex items-center justify-between"><span className="text-slate-600">Backend</span><span className="font-semibold" style={{ color: "#22c55e" }}>{health.status}</span></div>
+                <div className="flex items-center justify-between"><span className="text-slate-600">MongoDB</span><span className="font-semibold" style={{ color: health.mongodb_connected ? "#22c55e" : "#ef4444" }}>{health.mongodb_connected ? "connected" : "not connected"}</span></div>
+                <div className="flex items-center justify-between"><span className="text-slate-600">ML models</span><span className="font-semibold" style={{ color: health.ml_artifacts_loaded ? "#22c55e" : "#ef4444" }}>{health.ml_artifacts_loaded ? "loaded" : "not loaded"}</span></div>
+              </>
+            )}
+            <p className="pt-2 text-[11px] leading-relaxed text-slate-400">
+              The Live Monitor replays rows of the dataset as a live feed (timestamps are the current time); it is not connected to physical sensors.
+            </p>
           </div>
-          <table className="w-full text-sm">
-            <thead>
-              <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
-                {["User", "Email", "Role", "Status", "Actions"].map(h => (
-                  <th key={h} className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {users.map(u => (
-                <tr key={u.id} className="border-b hover:bg-slate-50 transition-colors" style={{ borderColor: "#f1f5f9", opacity: u.active ? 1 : 0.55 }}>
-                  <td className="px-5 py-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="size-7 rounded-full flex items-center justify-center text-xs font-semibold shrink-0" style={{ background: u.role === "admin" ? "rgba(8,145,178,0.15)" : "#f1f5f9", color: u.role === "admin" ? "#0891b2" : "#64748b" }}>
-                        {u.name.split(" ").map(n => n[0]).join("")}
-                      </div>
-                      <span className="text-xs font-medium text-slate-800">{u.name}</span>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3 text-xs text-slate-500 font-mono">{u.email}</td>
-                  <td className="px-5 py-3">
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full capitalize" style={{
-                      background: u.role === "admin" ? "rgba(8,145,178,0.08)" : "#f1f5f9",
-                      color: u.role === "admin" ? "#0891b2" : "#64748b",
-                    }}>{u.role}</span>
-                  </td>
-                  <td className="px-5 py-3">
-                    <span className="text-xs font-medium" style={{ color: u.active ? "#22c55e" : "#94a3b8" }}>
-                      {u.active ? "Active" : "Inactive"}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3">
-                    <div className="flex items-center gap-2">
-                      <button onClick={() => toggleRole(u.id)} className="text-[11px] font-medium px-2 py-1 rounded-md transition-colors" style={{ color: "#0891b2", background: "rgba(8,145,178,0.08)" }}>
-                        Toggle Role
-                      </button>
-                      <button onClick={() => toggleActive(u.id)} className="text-[11px] font-medium px-2 py-1 rounded-md transition-colors" style={{ color: u.active ? "#ef4444" : "#22c55e", background: u.active ? "rgba(239,68,68,0.08)" : "rgba(34,197,94,0.08)" }}>
-                        {u.active ? "Deactivate" : "Activate"}
-                      </button>
-                    </div>
-                  </td>
+        </Card>
+
+        {/* Users */}
+        <Card title="User & Role Management" subtitle={users.data ? `${users.data.length} users` : undefined}>
+          {users.error && <div className="p-5"><ErrorBlock message={users.error} onRetry={users.refresh} /></div>}
+          {users.loading && <LoadingBlock />}
+          {users.data && (
+            <div className="overflow-x-auto"><table className="min-w-[420px] w-full text-sm">
+              <thead>
+                <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                  {["User", "Role"].map(h => (
+                    <th key={h} className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">{h}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {users.data.map(u => (
+                  <tr key={u.email} className="border-b hover:bg-slate-50 transition-colors" style={{ borderColor: "#f1f5f9" }}>
+                    <td className="px-5 py-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="size-7 rounded-full flex items-center justify-center text-xs font-semibold shrink-0" style={{ background: u.role === "admin" ? "rgba(8,145,178,0.15)" : "#f1f5f9", color: u.role === "admin" ? "#0891b2" : "#64748b" }}>
+                          {u.email.slice(0, 2).toUpperCase()}
+                        </div>
+                        <span className="text-xs font-mono text-slate-700">{u.email}</span>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3">
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded-full capitalize" style={{ background: u.role === "admin" ? "rgba(8,145,178,0.08)" : "#f1f5f9", color: u.role === "admin" ? "#0891b2" : "#64748b" }}>{u.role}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          )}
+
+          <form onSubmit={handleCreate} className="p-5 border-t space-y-3" style={{ borderColor: "#f1f5f9" }}>
+            <div className="text-xs font-semibold text-slate-700">Add a user</div>
+            {users.actionError && <ErrorBlock message={users.actionError} />}
+            {created && <div className="text-xs font-medium" style={{ color: "#22c55e" }}>{created}</div>}
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_130px_auto] gap-3 items-end">
+              <div>
+                <label htmlFor="new-email" className="block text-[11px] text-slate-500 mb-1">Email</label>
+                <input id="new-email" type="email" required value={email} onChange={e => setEmail(e.target.value)} className="w-full text-sm border rounded-lg px-3 py-2 outline-none" style={{ borderColor: "#e2e8f0" }} />
+              </div>
+              <div>
+                <label htmlFor="new-password" className="block text-[11px] text-slate-500 mb-1">Password (min. 6)</label>
+                <input id="new-password" type="password" required minLength={6} value={password} onChange={e => setPassword(e.target.value)} className="w-full text-sm border rounded-lg px-3 py-2 outline-none" style={{ borderColor: "#e2e8f0" }} />
+              </div>
+              <div>
+                <label htmlFor="new-role" className="block text-[11px] text-slate-500 mb-1">Role</label>
+                <select id="new-role" value={role} onChange={e => setRole(e.target.value as Role)} className="w-full text-sm border rounded-lg px-3 py-2 outline-none bg-white" style={{ borderColor: "#e2e8f0" }}>
+                  <option value="operator">operator</option>
+                  <option value="admin">admin</option>
+                </select>
+              </div>
+              <button type="submit" disabled={users.saving} className="px-4 py-2 rounded-lg text-sm font-semibold text-white" style={{ background: "#0891b2", opacity: users.saving ? 0.7 : 1 }}>
+                {users.saving ? "Adding…" : "Add user"}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400">Roles are enforced by the backend: operators cannot list or create users.</p>
+          </form>
+        </Card>
 
       </div>
     </div>
