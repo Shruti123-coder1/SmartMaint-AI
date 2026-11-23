@@ -70,3 +70,139 @@ export type Screen =
   | "reports"
   | "modelinsights"
   | "settings";
+
+/* ------------------------------------------------------------------ */
+/* Types for data that comes from the backend (Phases 10-12)           */
+/* ------------------------------------------------------------------ */
+
+export type Severity = "Normal" | "Warning" | "Critical";
+
+export interface Thresholds {
+  warning: number;
+  critical: number;
+}
+
+export interface MetricStat {
+  mean: number;
+  std: number;
+}
+
+export interface ValidationRow {
+  variant: string;
+  Precision: MetricStat;
+  Recall: MetricStat;
+  F1: MetricStat;
+  MCC: MetricStat;
+  ROC_AUC: MetricStat;
+  False_Alarm_Rate: MetricStat;
+}
+
+export interface BeforeAfterMetrics {
+  MMD: number;
+  Domain_Acc: number;
+  Precision?: number | null;
+  Recall?: number | null;
+  F1?: number | null;
+  MCC?: number | null;
+  ROC_AUC?: number | null;
+}
+
+export interface ModelInsights {
+  features: string[];
+  sequence_length: number;
+  fusion_weights: { dae: number; gru: number };
+  thresholds: Thresholds;
+  before_da: BeforeAfterMetrics;
+  after_da: BeforeAfterMetrics;
+  domain_adaptation_success: boolean;
+  mmd_improvement_percent: number;
+  validation: ValidationRow[];
+  validation_seeds: number | null;
+  caveats: string[];
+}
+
+export interface TrendPoint {
+  hour: string;
+  avgScore: number;
+  maxScore: number;
+  readings: number;
+  warnings: number;
+  anomalies: number;
+}
+
+export interface ExplainResult {
+  machineId: string;
+  readingTime: string;
+  domain: string;
+  method: string;
+  features: string[];
+  rawValues: Record<string, number>;
+  scaledValues: Record<string, number>;
+  anomalyScore: number;
+  baseValue: number;
+  contributions: Record<string, number>;
+  sharePercent: Record<string, number>;
+  topFeature: string;
+  recommendation: string;
+  computedMs: number;
+}
+
+export interface LiveHello {
+  type: "hello";
+  machineId: string;
+  mode: string;
+  note: string;
+  intervalSeconds: number;
+  scenario: string;
+  features: string[];
+  thresholds: Thresholds;
+}
+
+export interface LiveReading {
+  type: "reading";
+  machineId: string;
+  time: string;
+  temperature: number;
+  vibration: number;
+  humidity: number;
+  pressure: number;
+  energy: number;
+  anomalyScore: number;
+  severity: Severity;
+  status: MachineStatus;
+  dominantSensor: string;
+  recommendation: string;
+  usedGru: boolean;
+  replay: { index: number; total: number; groundTruthAnomaly: boolean };
+}
+
+export interface UserRecord {
+  email: string;
+  role: Role;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  role: Role;
+}
+
+export interface HealthInfo {
+  status: string;
+  mongodb_connected: boolean;
+  ml_artifacts_loaded: boolean;
+}
+
+export interface CountMap {
+  [key: string]: number;
+}
+
+/** What GET /reports/{id}/download returns. */
+export interface ReportContent {
+  report: { id: string; type: string; dateRange: string; machineFilter: string };
+  generatedAt: string;
+  machines: { total: number; byStatus: CountMap };
+  alerts: { total: number; bySeverity: CountMap; byStatus: CountMap };
+  maintenance: { total: number; byRisk: CountMap; byStatus: CountMap };
+  note: string;
+}
