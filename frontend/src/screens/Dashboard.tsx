@@ -45,8 +45,8 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 };
 
 export default function Dashboard({ selectedMachineId, onSelectMachine, onNavigate }: DashboardProps) {
-  const { machines, alerts, maintenance } = useData();
-  const trend = useAnomalyTrend(24);
+  const { machines, alerts, maintenance, live } = useData();
+  const trend = useAnomalyTrend(24, undefined, 15_000);
 
   const machineList = machines.items;
   const recentAlerts = alerts.items.slice(0, 5); // the backend sends the newest first
@@ -55,10 +55,9 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
   const openCritical = openAlerts.filter((a) => a.severity === "critical").length;
   const dueItems = maintenance.items.filter((m) => m.status !== "completed");
   const nextDue = dueItems.map((m) => m.dueDate).sort()[0];
-  const sourceCount = machineList.filter((m) => m.location.toLowerCase().startsWith("source")).length;
 
-  const kpis = [
-    { label: "Total Machines",  value: String(machineList.length), sub: `${sourceCount} source · ${machineList.length - sourceCount} target domain`, icon: "⚙", color: "#0891b2", bg: "rgba(8,145,178,0.08)" },
+  const kpis: { label: string; value: string; sub?: string; icon: string; color: string; bg: string }[] = [
+    { label: "Total Machines",  value: String(machineList.length), icon: "⚙", color: "#0891b2", bg: "rgba(8,145,178,0.08)" },
     { label: "Running Normal",  value: String(normalCount), sub: machineList.length ? `${Math.round((normalCount / machineList.length) * 100)}% of fleet` : "-", icon: "✓", color: "#22c55e", bg: "rgba(34,197,94,0.08)" },
     { label: "Open Alerts",     value: String(openAlerts.length), sub: `${openCritical} critical`, icon: "⚠", color: "#ef4444", bg: "rgba(239,68,68,0.08)" },
     { label: "Maintenance Due", value: String(dueItems.length), sub: nextDue ? `Next: ${fmtDate(nextDue)}` : "Nothing pending", icon: "🔧", color: "#f59e0b", bg: "rgba(245,158,11,0.08)" },
@@ -75,6 +74,11 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
 
         {machines.error && <ErrorBlock message={machines.error} onRetry={machines.refresh} />}
 
+        <div className="flex items-center justify-end gap-2 text-[11px] font-medium" style={{ color: live ? "#16a34a" : "#94a3b8" }}>
+         
+         
+        </div>
+
         {/* KPI row */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {kpis.map(k => (
@@ -85,7 +89,7 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
               <div>
                 <div className="text-2xl font-bold text-slate-800 leading-none">{k.value}</div>
                 <div className="text-xs text-slate-500 mt-1">{k.label}</div>
-                <div className="text-[10px] mt-0.5 font-medium" style={{ color: k.color }}>{k.sub}</div>
+                {k.sub && <div className="text-[10px] mt-0.5 font-medium" style={{ color: k.color }}>{k.sub}</div>}
               </div>
             </div>
           ))}

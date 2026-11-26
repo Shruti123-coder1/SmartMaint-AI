@@ -4,7 +4,7 @@ import type { MaintenanceItem } from "../types";
 import { useResource } from "./useResource";
 
 export function useMaintenance() {
-  const resource = useResource<MaintenanceItem[]>(() => api.maintenance(), [], 30_000);
+  const resource = useResource<MaintenanceItem[]>(() => api.maintenance(), [], 15_000);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const { refresh } = resource;
