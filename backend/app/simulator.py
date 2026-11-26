@@ -11,7 +11,7 @@ Design
   * On demand: a machine's stream exists only while at least one WebSocket
     client watches it, so the database is not filled with data nobody looks
     at. The stream is shared - all viewers of one machine receive the same
-    readings.
+    readings. (The always-on feed of ALL machines is app/fleet.py.)
   * Replay source: machines 1-25 use the raw CSV (RAW_DATA_PATH), machines
     26-50 use target_final_results.csv (TARGET_RESULTS_PATH) - the same
     sources scripts/seed_db.py uses. Rows are replayed in file order (the
@@ -21,7 +21,8 @@ Design
   * Every tick writes one document to `sensor_readings` (flag live=True and
     a createdAt date; a TTL index deletes live documents after
     LIVE_TTL_SECONDS) and updates the machine's status / last values in
-    `machines`.
+    `machines`. When the status got worse an alert is raised
+    (app/alerts_engine.py) and the dashboards are notified.
   * scenario="anomaly" starts the replay shortly before a real anomaly row
     of the dataset, handy for a demo.
 """
@@ -34,7 +35,9 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 from fastapi.concurrency import run_in_threadpool
+from pymongo import ReturnDocument
 
+from app.alerts_engine import raise_alert_if_needed
 from app.config import settings
 from app.db import get_database
 from app.ml.inference import score_reading
@@ -93,6 +96,8 @@ class LiveHub:
         self._data: dict | None = None
         self._data_lock = asyncio.Lock()
         self._indexes_done = False
+        self.dashboard_clients: set = set()       # sockets watching the dashboard
+        self.external_until: dict[str, float] = {}  # machine -> time until a real device feeds it
 
     # ---------- public API (used by routers/ws_live.py) ----------
 
@@ -135,6 +140,10 @@ class LiveHub:
             for websocket in list(stream.subscribers):
                 with suppress(Exception):
                     await websocket.close(code=1001)
+        for websocket in list(self.dashboard_clients):
+            with suppress(Exception):
+                await websocket.close(code=1001)
+        self.dashboard_clients.clear()
 
     # ---------- internals ----------
 
@@ -247,23 +256,24 @@ class LiveHub:
         )
         return message
 
-    @staticmethod
-    async def _persist(db, message: dict) -> None:
-        """Save the reading and refresh the machine; a database hiccup must
-        not stop the live stream, so failures are only logged."""
+    async def _persist(self, db, message: dict, store_reading: bool = True) -> None:
+        """Save the reading, refresh the machine, raise an alert when the status got
+        worse, and tell the dashboards. A database hiccup must not stop the stream,
+        so failures are only logged."""
         try:
             sensors = {k: message[k] for k in ("temperature", "vibration", "humidity", "pressure", "energy")}
-            await db.sensor_readings.insert_one(
-                {
-                    "machineId": message["machineId"],
-                    "time": message["time"],
-                    **sensors,
-                    "anomalyScore": message["anomalyScore"],
-                    "live": True,
-                    "createdAt": datetime.now(timezone.utc),
-                }
-            )
-            await db.machines.update_one(
+            if store_reading:
+                await db.sensor_readings.insert_one(
+                    {
+                        "machineId": message["machineId"],
+                        "time": message["time"],
+                        **sensors,
+                        "anomalyScore": message["anomalyScore"],
+                        "live": True,
+                        "createdAt": datetime.now(timezone.utc),
+                    }
+                )
+            machine = await db.machines.find_one_and_update(
                 {"id": message["machineId"]},
                 {"$set": {
                     "status": message["status"],
@@ -271,9 +281,31 @@ class LiveHub:
                     "anomalyScore": message["anomalyScore"],
                     **sensors,
                 }},
+                projection={"_id": 0, "id": 1, "name": 1, "status": 1},
+                return_document=ReturnDocument.BEFORE,     # the document as it was before this reading
             )
         except Exception as exc:  # noqa: BLE001
             print(f"[simulator] could not save reading for {message['machineId']}: {exc}")
+            return
+        if machine is None:
+            return
+        alert_created = await raise_alert_if_needed(db, machine, message)
+        await self.broadcast_dashboard(
+            {
+                "type": "fleet_update",
+                "machineId": message["machineId"],
+                "status": message["status"],
+                "previousStatus": machine.get("status"),
+                "alertCreated": alert_created,
+            }
+        )
+
+    async def broadcast_dashboard(self, message: dict) -> None:
+        for websocket in list(self.dashboard_clients):
+            try:
+                await websocket.send_json(message)
+            except Exception:  # noqa: BLE001
+                self.dashboard_clients.discard(websocket)
 
     @staticmethod
     async def _broadcast(stream: _Stream, message: dict) -> None:
