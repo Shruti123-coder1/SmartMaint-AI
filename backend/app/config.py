@@ -16,6 +16,14 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 1440
 
+    # --- Live fleet engine (always-on scoring of all 50 machines) ---
+    FLEET_ENABLED: bool = True
+    FLEET_CYCLE_SECONDS: float = 15.0      # every machine gets one new reading per cycle
+    FLEET_STORE_READINGS: bool = True      # also save readings (for the 24h trend chart)
+
+    # --- Device ingest (real sensors / ESP32 / PLC post here) ---
+    INGEST_API_KEY: str = "change-me"
+
     # --- CORS ---
     CORS_ORIGINS: str = "http://localhost:5173"
 
@@ -31,6 +39,13 @@ class Settings(BaseSettings):
     DEMO_ADMIN_PASSWORD: str = "admin123"
     DEMO_OPERATOR_EMAIL: str = "operator@smartmaint.ai"
     DEMO_OPERATOR_PASSWORD: str = "operator123"
+
+    # --- Forgot password / email (Brevo) ---
+    BREVO_API_KEY: str = ""
+    BREVO_SENDER_EMAIL: str = ""
+    BREVO_SENDER_NAME: str = "SmartMaint AI"
+    FRONTEND_URL: str = "http://localhost:5173"
+    RESET_TOKEN_EXPIRE_MINUTES: int = 30
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
