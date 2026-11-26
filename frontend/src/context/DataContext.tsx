@@ -1,4 +1,5 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { openDashboardSocket } from "../lib/ws";
 import { useAlerts } from "../hooks/useAlerts";
 import { useMachines } from "../hooks/useMachines";
 import { useMaintenance } from "../hooks/useMaintenance";
@@ -26,6 +27,8 @@ interface DataValue {
   };
   /** Warning / critical limits of the model's anomaly score (null until loaded). */
   thresholds: Thresholds | null;
+  /** true while the dashboard WebSocket is connected (data is pushed, not only polled). */
+  live: boolean;
 }
 
 const DataContext = createContext<DataValue | null>(null);
@@ -36,6 +39,35 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const alerts = useAlerts();
   const maintenance = useMaintenance();
   const insights = useModelInsights(10 * 60_000);
+
+  const [live, setLive] = useState(false);
+
+  // Always call the newest refresh functions from the socket callback.
+  const refreshers = useRef<Array<() => Promise<void>>>([]);
+  refreshers.current = [machines.refresh, alerts.refresh, maintenance.refresh];
+
+  useEffect(() => {
+    let last = 0;
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    const run = () => {
+      last = Date.now();
+      refreshers.current.forEach((refresh) => void refresh());
+    };
+    const close = openDashboardSocket(
+      () => {
+        if (pending) return; // many machines update every second: refresh at most once per 2 s
+        pending = setTimeout(() => {
+          pending = null;
+          run();
+        }, Math.max(0, 2000 - (Date.now() - last)));
+      },
+      setLive,
+    );
+    return () => {
+      close();
+      if (pending) clearTimeout(pending);
+    };
+  }, []);
 
   const value: DataValue = {
     machines: { items: machines.data ?? [], loading: machines.loading, error: machines.error, refresh: machines.refresh },
@@ -58,6 +90,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       updateStatus: maintenance.updateStatus,
     },
     thresholds: insights.data?.thresholds ?? null,
+    live,
   };
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

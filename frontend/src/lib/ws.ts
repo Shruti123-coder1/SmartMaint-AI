@@ -87,3 +87,38 @@ export function openLiveSocket(machineId: string, scenario: Scenario, handlers: 
     handlers.onStatus("closed");
   };
 }
+
+/**
+ * Dashboard feed: the backend sends a small "fleet_update" message whenever any
+ * machine got a new reading. `onUpdate` is called for each one (the caller decides
+ * what to refresh), `onStatus` tells whether the live connection is up.
+ * Reconnects by itself (3 s) until the returned function is called.
+ */
+export function openDashboardSocket(onUpdate: () => void, onStatus: (live: boolean) => void): () => void {
+  let socket: WebSocket | null = null;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = () => {
+    if (stopped) return;
+    const base = API_BASE.replace(/^http/, "ws");
+    const ws = new WebSocket(`${base}/ws/dashboard?token=${encodeURIComponent(getToken() ?? "")}`);
+    socket = ws;
+    ws.onopen = () => onStatus(true);
+    ws.onmessage = () => onUpdate();
+    ws.onclose = () => {
+      onStatus(false);
+      if (!stopped) timer = setTimeout(connect, 3000);
+    };
+    ws.onerror = () => {
+      /* onclose always follows */
+    };
+  };
+
+  connect();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    if (socket && socket.readyState <= WebSocket.OPEN) socket.close();
+  };
+}
