@@ -2,6 +2,7 @@
 Phase 12 - live WebSocket.
 
     WS /ws/live/{machine_id}?token=<JWT>[&scenario=random|anomaly]
+    WS /ws/dashboard?token=<JWT>
 
 Browsers cannot send an Authorization header on a WebSocket, so the same JWT
 that /auth/login returns is passed as the `token` query parameter. The
@@ -9,15 +10,18 @@ connection is refused (policy violation, code 1008) when the token is
 missing/invalid/expired, the user no longer exists, the machine does not
 exist or the scenario is unknown.
 
-Messages (JSON):
+Messages (JSON) of /ws/live:
   first   {"type": "hello", ...}      stream settings, thresholds, features
   then    {"type": "reading", ...}    one scored reading every ~2 seconds
   on a server-side failure   {"type": "error", "detail": "..."} and the
   connection is closed.
 Anything the client sends is ignored.
 
+/ws/dashboard pushes {"type": "fleet_update", ...} whenever any machine got a
+new reading, so the dashboard can refresh at once.
+
 The data is a replay of dataset rows (timestamped "now") scored live by the
-model - see app/simulator.py.
+model - see app/simulator.py and app/fleet.py.
 """
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
@@ -88,3 +92,30 @@ async def live_machine(
         pass
     finally:
         await hub.unsubscribe(machine_id, websocket)
+
+
+@router.websocket("/dashboard")
+async def dashboard_feed(websocket: WebSocket, token: str | None = Query(default=None), db=Depends(get_db)):
+    """WS /ws/dashboard?token=<JWT> - pushes {"type": "fleet_update", ...} whenever
+    any machine got a new reading, so the dashboard can refresh at once."""
+    if not token:
+        await websocket.close(code=_POLICY_VIOLATION)
+        return
+    try:
+        email = decode_access_token(token).get("sub")
+    except JWTError:
+        await websocket.close(code=_POLICY_VIOLATION)
+        return
+    if not email or await db.users.find_one({"email": email}, {"_id": 0, "email": 1}) is None:
+        await websocket.close(code=_POLICY_VIOLATION)
+        return
+
+    await websocket.accept()
+    hub.dashboard_clients.add(websocket)
+    try:
+        while True:
+            await websocket.receive_text()      # ignore client messages; raises on disconnect
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.dashboard_clients.discard(websocket)

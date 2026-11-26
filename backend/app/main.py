@@ -30,14 +30,18 @@ async def lifespan(app: FastAPI):
         from app.ml.loader import load_artifacts
         load_artifacts()
         print("[startup] ML artifacts loaded OK")
+        from app.fleet import fleet
+        fleet.start()          # always-on scoring of all machines (see app/fleet.py)
     except Exception as exc:  # noqa: BLE001
         print(f"[startup] WARNING: ML artifacts failed to load - {exc}")
 
     yield
 
     # --- shutdown ---
+    from app.fleet import fleet
     from app.simulator import hub
 
+    await fleet.stop()
     await hub.shutdown()
     await close_db()
 
@@ -79,7 +83,7 @@ async def health():
     }
 
 
-from app.routers import alerts, auth, machines, maintenance, model_insights, reports, users, ws_live
+from app.routers import alerts, auth, ingest, machines, maintenance, model_insights, reports, users, ws_live
 
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(users.router, prefix="/settings/users", tags=["users"])
@@ -89,5 +93,6 @@ app.include_router(maintenance.router, prefix="/maintenance", tags=["maintenance
 app.include_router(reports.router, prefix="/reports", tags=["reports"])
 app.include_router(model_insights.router, prefix="/model", tags=["model"])
 app.include_router(ws_live.router, prefix="/ws", tags=["live"])
+app.include_router(ingest.router, prefix="/ingest", tags=["ingest"])
 
 # All routers are registered above.
