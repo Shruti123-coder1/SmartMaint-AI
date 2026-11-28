@@ -41,7 +41,15 @@ async def get_current_user(
     if not user_doc:
         raise _credentials_error
 
-    return UserPublic(email=user_doc["email"], role=user_doc["role"])
+    # A deactivated user is signed out immediately, even with a still-valid token.
+    if user_doc.get("is_active", True) is False:
+        raise _credentials_error
+
+    return UserPublic(
+        email=user_doc["email"],
+        role=user_doc["role"],
+        is_active=user_doc.get("is_active", True),
+    )
 
 
 async def require_admin(current_user: UserPublic = Depends(get_current_user)) -> UserPublic:

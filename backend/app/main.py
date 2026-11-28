@@ -31,7 +31,13 @@ async def lifespan(app: FastAPI):
         load_artifacts()
         print("[startup] ML artifacts loaded OK")
         from app.fleet import fleet
-        fleet.start()          # always-on scoring of all machines (see app/fleet.py)
+        from app.pipeline import pipeline
+
+        if settings.INGEST_API_KEY == "change-me":
+            print("[startup] WARNING: INGEST_API_KEY is still 'change-me' - set your own value in .env")
+        pipeline.start_watchdog()   # background: a silent sensor -> machine idle + "Sensor offline" alert
+        fleet.start()               # replay fallback for machines no sensor feeds (see app/fleet.py)
+        print("[startup] background monitoring ready - sensors send to POST /ingest/{machine_id}")
     except Exception as exc:  # noqa: BLE001
         print(f"[startup] WARNING: ML artifacts failed to load - {exc}")
 
@@ -39,9 +45,11 @@ async def lifespan(app: FastAPI):
 
     # --- shutdown ---
     from app.fleet import fleet
+    from app.pipeline import pipeline
     from app.simulator import hub
 
     await fleet.stop()
+    await pipeline.stop_watchdog()
     await hub.shutdown()
     await close_db()
 

@@ -67,10 +67,42 @@ def _scale(artifacts: dict, sensor: dict, domain: str = "target"):
     return scaled, imputed
 
 
+_COMPILED: dict = {}      # id(model) -> compiled tf.function, or False when compiling is not possible
+
+
+def _run(model, x: np.ndarray) -> np.ndarray:
+    """Run a Keras model on a small batch, as fast as possible.
+
+    1. a compiled graph (tf.function with a fixed input signature, batch size free): built once per
+       model, then a call costs a few ms instead of tens/hundreds (the GRU in eager mode was ~250 ms);
+    2. otherwise calling the model directly;
+    3. otherwise model.predict() (the original, slowest path).
+    The numbers are the same on every path; only the speed differs."""
+    x = np.asarray(x, dtype=np.float32)
+    compiled = _COMPILED.get(id(model))
+    if compiled is not False:
+        try:
+            if compiled is None:
+                import tensorflow as tf
+
+                spec = tf.TensorSpec(shape=(None,) + tuple(x.shape[1:]), dtype=tf.float32)
+                compiled = tf.function(lambda batch: model(batch, training=False), input_signature=[spec])
+                _COMPILED[id(model)] = compiled
+            out = compiled(x)
+            return out.numpy() if hasattr(out, "numpy") else np.asarray(out)
+        except Exception:  # noqa: BLE001
+            _COMPILED[id(model)] = False          # do not try to compile this model again
+    try:
+        out = model(x, training=False)
+        return out.numpy() if hasattr(out, "numpy") else np.asarray(out)
+    except Exception:  # noqa: BLE001
+        return model.predict(x, verbose=0)
+
+
 def _dae_forward(artifacts: dict, scaled: np.ndarray):
     """scaled: (N, 5). Returns (latent (N, 8), squared_errors (N, 5))."""
-    latent = artifacts["encoder"].predict(scaled, verbose=0)
-    reconstruction = artifacts["decoder"].predict(latent, verbose=0)
+    latent = _run(artifacts["encoder"], scaled)
+    reconstruction = _run(artifacts["decoder"], latent)
     squared_errors = (scaled - reconstruction) ** 2
     return latent, squared_errors
 
@@ -87,7 +119,7 @@ def _gru_norm_score(artifacts: dict, latent_sequence: np.ndarray) -> float:
     """latent_sequence: (SEQ_LEN, 8), most recent last."""
     seq_len = artifacts["model_config"]["sequence_length"]
     x = latent_sequence.reshape(1, seq_len, -1).astype(np.float32)
-    reconstruction = artifacts["gru_model"].predict(x, verbose=0)
+    reconstruction = _run(artifacts["gru_model"], x)
     err = float(np.mean((x - reconstruction) ** 2))
     return err / artifacts["thresholds"]["gru_scale"]
 
@@ -127,20 +159,25 @@ def score_reading(sensor: dict, history: list[dict] | None = None,
 
     scaled, imputed = _scale(artifacts, sensor, domain)
     scaled = scaled.reshape(1, -1)
-    latent, sq_err = _dae_forward(artifacts, scaled)
-    dae_norm = float(sq_err.mean()) / thresholds["dae_scale"]
-    dominant = _dominant_sensor(artifacts, sq_err[0])
 
     gru_norm = None
-    used_gru = False
-    if history and len(history) >= seq_len - 1:
+    used_gru = bool(history) and len(history) >= seq_len - 1
+    if used_gru:
         past = np.vstack(
             [_scale(artifacts, r, domain)[0] for r in history[-(seq_len - 1):]]
         )
-        past_latent, _ = _dae_forward(artifacts, past)
+        # ONE encoder call and ONE decoder call for the 9 past readings + the current one (rows are
+        # independent at inference time, so this gives the same numbers as separate calls)
+        latents, sq_errs = _dae_forward(artifacts, np.vstack([past, scaled]))
+        past_latent, latent, sq_err = latents[:-1], latents[-1:], sq_errs[-1:]
+    else:
+        latent, sq_err = _dae_forward(artifacts, scaled)
+    dae_norm = float(sq_err.mean()) / thresholds["dae_scale"]
+    dominant = _dominant_sensor(artifacts, sq_err[0])
+
+    if used_gru:
         sequence = np.vstack([past_latent, latent])          # (10, 8)
         gru_norm = _gru_norm_score(artifacts, sequence)
-        used_gru = True
 
     fused = alpha * dae_norm + beta * gru_norm if used_gru else dae_norm
 

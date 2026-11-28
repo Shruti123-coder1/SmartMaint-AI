@@ -10,22 +10,28 @@ connection is refused (policy violation, code 1008) when the token is
 missing/invalid/expired, the user no longer exists, the machine does not
 exist or the scenario is unknown.
 
-Messages (JSON) of /ws/live:
+/ws/live
+  scenario=random   (the default - "live feed")  the Live Monitor FOLLOWS the machine's real data
+                    path: every reading that sensor_sim.py / a device sends to POST /ingest (or that the
+                    fleet replay fallback produces) is pushed here right after it was scored. The
+                    Live Monitor creates no data of its own and the machine keeps being monitored
+                    in the background when nobody is watching.
+  scenario=anomaly  demo: a short replay that starts shortly before a real anomaly row of the
+                    dataset (an on-demand stream, only while this screen is open).
+
+Messages (JSON):
   first   {"type": "hello", ...}      stream settings, thresholds, features
-  then    {"type": "reading", ...}    one scored reading every ~2 seconds
-  on a server-side failure   {"type": "error", "detail": "..."} and the
-  connection is closed.
+  then    {"type": "reading", ...}    one scored reading per sensor report (live feed) / every 2 s (demo)
+  on a server-side failure   {"type": "error", "detail": "..."} and the connection is closed.
 Anything the client sends is ignored.
 
-/ws/dashboard pushes {"type": "fleet_update", ...} whenever any machine got a
-new reading, so the dashboard can refresh at once.
-
-The data is a replay of dataset rows (timestamped "now") scored live by the
-model - see app/simulator.py and app/fleet.py.
+/ws/dashboard pushes {"type": "fleet_update", ...} whenever any machine got a new reading, so the
+dashboard can refresh at once.
 """
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 
 from app.auth.jwt_handler import JWTError, decode_access_token
+from app.config import settings
 from app.db import get_db
 from app.ml.loader import get_artifacts, is_loaded
 from app.simulator import hub
@@ -66,15 +72,21 @@ async def live_machine(
         await websocket.close(code=_TRY_AGAIN_LATER)
         return
 
+    live_feed = scenario == "random"
     await websocket.accept()
     artifacts = get_artifacts()
     await websocket.send_json(
         {
             "type": "hello",
             "machineId": machine_id,
-            "mode": "replay",
-            "note": "Dataset rows replayed as live data (timestamps are the current time) and scored by the model.",
-            "intervalSeconds": hub.tick_seconds,
+            "mode": "sensor-feed" if live_feed else "replay",
+            "note": (
+                "Following the machine's live data path (sensor -> /ingest -> model). "
+                "A new reading appears every time the sensor reports."
+                if live_feed
+                else "Demo: dataset rows replayed from just before a real anomaly (timestamps are the current time) and scored by the model."
+            ),
+            "intervalSeconds": settings.SENSOR_INTERVAL_SECONDS if live_feed else hub.tick_seconds,
             "scenario": scenario,
             "features": artifacts["model_config"]["features"],
             "thresholds": {
@@ -84,14 +96,20 @@ async def live_machine(
         }
     )
 
-    await hub.subscribe(machine_id, websocket, scenario)
+    if live_feed:
+        await hub.subscribe_feed(machine_id, websocket)
+    else:
+        await hub.subscribe(machine_id, websocket, scenario)
     try:
         while True:
             await websocket.receive_text()   # ignore client messages; raises on disconnect
     except WebSocketDisconnect:
         pass
     finally:
-        await hub.unsubscribe(machine_id, websocket)
+        if live_feed:
+            await hub.unsubscribe_feed(machine_id, websocket)
+        else:
+            await hub.unsubscribe(machine_id, websocket)
 
 
 @router.websocket("/dashboard")

@@ -69,7 +69,8 @@ export type Screen =
   | "maintenance"
   | "reports"
   | "modelinsights"
-  | "settings";
+  | "settings"
+  | "profile";
 
 /* ------------------------------------------------------------------ */
 /* Types for data that comes from the backend (Phases 10-12)           */
@@ -179,6 +180,7 @@ export interface LiveReading {
 export interface UserRecord {
   email: string;
   role: Role;
+  is_active: boolean;
 }
 
 export interface LoginResponse {

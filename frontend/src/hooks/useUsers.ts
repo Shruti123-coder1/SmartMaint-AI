@@ -6,6 +6,8 @@ import { useResource } from "./useResource";
 export function useUsers() {
   const resource = useResource<UserRecord[]>(() => api.users(), []);
   const [saving, setSaving] = useState(false);
+  /** email of the row whose Activate/Deactivate/Delete request is running */
+  const [busyEmail, setBusyEmail] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const { refresh } = resource;
 
@@ -27,5 +29,41 @@ export function useUsers() {
     [refresh],
   );
 
-  return { ...resource, saving, actionError, create };
+  const setActive = useCallback(
+    async (email: string, isActive: boolean): Promise<boolean> => {
+      setBusyEmail(email);
+      setActionError(null);
+      try {
+        await api.setUserActive(email, isActive);
+        await refresh();
+        return true;
+      } catch (err) {
+        setActionError(err instanceof ApiError ? err.message : "Could not change the user's status.");
+        return false;
+      } finally {
+        setBusyEmail(null);
+      }
+    },
+    [refresh],
+  );
+
+  const remove = useCallback(
+    async (email: string): Promise<boolean> => {
+      setBusyEmail(email);
+      setActionError(null);
+      try {
+        await api.deleteUser(email);
+        await refresh();
+        return true;
+      } catch (err) {
+        setActionError(err instanceof ApiError ? err.message : "Could not delete the user.");
+        return false;
+      } finally {
+        setBusyEmail(null);
+      }
+    },
+    [refresh],
+  );
+
+  return { ...resource, saving, busyEmail, actionError, create, setActive, remove };
 }

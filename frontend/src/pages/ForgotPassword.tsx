@@ -1,12 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { api, ApiError } from "../lib/api";
-import { saveSession, sessionFromToken, type Session } from "../lib/auth";
-import Home from "../pages/Home";
+import { API_BASE } from "../lib/api";
+import Home from "./Home";
 
-interface LoginProps {
-  onLogin: (session: Session) => void;
-  notice?: string | null;
-  onForgot: () => void;
+interface ForgotPasswordProps {
+  /** Present when the user opened the emailed link (?reset_token=...) */
+  token: string | null;
+  onBack: () => void;
 }
 
 const inputStyle = {
@@ -15,24 +14,61 @@ const inputStyle = {
   color: "#0f172a",
 } as const;
 
-export default function Login({ onLogin, notice, onForgot }: LoginProps) {
+const inputClass =
+  "w-full px-4 py-3 rounded-lg text-base outline-none placeholder:text-slate-400 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100 transition-all";
+
+async function post(path: string, body: unknown): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(`Cannot reach the backend at ${API_BASE}. Is it running?`);
+  }
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const detail = data?.detail;
+    if (typeof detail === "string") throw new Error(detail);
+    if (Array.isArray(detail) && detail[0]?.msg) throw new Error("Please enter a valid email address.");
+    throw new Error("Something went wrong. Please try again.");
+  }
+  return typeof data?.message === "string" ? data.message : "Done.";
+}
+
+export default function ForgotPassword({ token, onBack }: ForgotPasswordProps) {
+  const resetMode = !!token;
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (resetMode) {
+      if (password.length < 8) return setError("Password must be at least 8 characters.");
+      if (password !== confirm) return setError("Passwords do not match.");
+    }
+
     setLoading(true);
     try {
-      const response = await api.login(email.trim(), password);
-      const session = sessionFromToken(response.access_token, response.role);
-      saveSession(session);
-      onLogin(session);
+      const message = resetMode
+        ? await post("/auth/reset-password", { token, new_password: password })
+        : await post("/auth/forgot-password", { email: email.trim() });
+      setDone(message);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Sign in failed.");
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
       setLoading(false);
     }
   };
@@ -42,112 +78,180 @@ export default function Login({ onLogin, notice, onForgot }: LoginProps) {
       className="min-h-screen flex items-center justify-center p-3 sm:p-6"
       style={{ background: "linear-gradient(135deg, #f8fafc 0%, #e8eef6 100%)" }}
     >
-      {/* Rectangle card */}
       <div
         className="w-full max-w-[980px] lg:min-h-[600px] flex rounded-2xl overflow-hidden bg-white"
-        style={{ border: "1px solid #e2e8f0", boxShadow: "0 25px 60px -15px rgba(15,23,42,0.25)" }}
+        style={{
+          border: "1px solid #e2e8f0",
+          boxShadow: "0 25px 60px -15px rgba(15,23,42,0.25)",
+        }}
       >
-        {/* Left: branding (src/pages/Home.tsx) */}
+        {/* Left Branding Panel */}
         <Home />
 
-        {/* Right: login form on white */}
-        <div className="flex-1 flex items-center justify-center px-5 sm:px-8 py-8 sm:py-10 bg-white">
-          <form onSubmit={handleSubmit} className="w-full max-w-sm">
-            {/* Mobile logo (left panel hidden on small screens) */}
-            <div className="flex items-center gap-3 mb-6 lg:hidden">
-              <img src="/logo-256.png" alt="SmartMaint AI" className="h-12 w-auto object-contain" draggable={false} />
+        {/* Right Panel */}
+        <div className="flex-1 flex items-center justify-center px-5 sm:px-8 lg:px-10 py-8 sm:py-12 bg-white">
+          <div className="w-full max-w-md">
+            {/* Mobile Logo */}
+            <div className="flex items-center gap-3 mb-7 lg:hidden">
+              <img
+                src="/logo-256.png"
+                alt="SmartMaint AI"
+                className="h-12 w-auto object-contain"
+                draggable={false}
+              />
               <span className="font-bold text-xl text-slate-800">SmartMaint AI</span>
             </div>
 
-            <div className="mb-7">
-              <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Welcome back</h1>
-              <p className="text-sm text-slate-500">Sign in to your account to continue</p>
-            </div>
-
-            {notice && (
-              <div className="mb-5 px-3.5 py-3 rounded-lg text-xs" style={{ background: "#fffbeb", color: "#b45309", border: "1px solid #fde68a" }}>
-                {notice}
-              </div>
-            )}
-
-            <div className="mb-4">
-              <label htmlFor="email" className="block text-xs font-medium mb-1.5 text-slate-600">Email</label>
-              <input
-                id="email" type="email" autoComplete="username" required value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
-                className="w-full px-3.5 py-2.5 rounded-lg text-sm outline-none placeholder:text-slate-400 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100"
-                style={inputStyle}
-              />
-            </div>
-
-            <div className="mb-2">
-              <label htmlFor="password" className="block text-xs font-medium mb-1.5 text-slate-600">Password</label>
-              <div className="relative">
-                <input
-                  id="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="w-full pl-3.5 pr-11 py-2.5 rounded-lg text-sm outline-none placeholder:text-slate-400 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100"
-                  style={inputStyle}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 size-7 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors"
+            {done ? (
+              /* ---------- Success ---------- */
+              <div>
+                <div
+                  className="size-14 rounded-full flex items-center justify-center mb-6"
+                  style={{ background: "#ecfeff" }}
                 >
-                  {showPassword ? (
-                    <svg viewBox="0 0 20 20" fill="currentColor" className="size-4">
-                      <path fillRule="evenodd" d="M3.707 2.293a1 1 0 00-1.414 1.414l14 14a1 1 0 001.414-1.414l-1.473-1.473A10.014 10.014 0 0019.542 10C18.268 5.943 14.478 3 10 3a9.958 9.958 0 00-4.512 1.074l-1.78-1.781zm4.261 4.26l1.514 1.515a2.003 2.003 0 012.45 2.45l1.514 1.514a4 4 0 00-5.478-5.478z" clipRule="evenodd" />
-                      <path d="M12.454 16.697L9.75 13.992a4 4 0 01-3.742-3.741L2.335 6.578A9.98 9.98 0 00.458 10c1.274 4.057 5.065 7 9.542 7 .847 0 1.669-.105 2.454-.303z" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 20 20" fill="currentColor" className="size-4">
-                      <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
-                      <path fillRule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clipRule="evenodd" />
-                    </svg>
-                  )}
+                  <svg viewBox="0 0 20 20" fill="#0891b2" className="size-7">
+                    <path
+                      fillRule="evenodd"
+                      d="M16.704 5.296a1 1 0 010 1.408l-7.5 7.5a1 1 0 01-1.408 0l-3.5-3.5a1 1 0 111.408-1.408L8.5 12.092l6.796-6.796a1 1 0 011.408 0z"
+                      clipRule="evenodd"
+                    />
+                  </svg>
+                </div>
+
+                <h1 className="text-3xl font-semibold text-slate-900 mb-2">
+                  {resetMode ? "Password updated" : "Check your email"}
+                </h1>
+                <p className="text-base text-slate-500 mb-8">{done}</p>
+
+                {!resetMode && (
+                  <p className="text-sm text-slate-400 mb-6">
+                    The link is valid for 30 minutes. Also check your spam folder.
+                  </p>
+                )}
+
+                <button
+                  onClick={onBack}
+                  className="w-full py-3.5 rounded-lg text-base font-semibold text-white"
+                  style={{ background: "linear-gradient(135deg, #0891b2, #0284c7)" }}
+                >
+                  Back to sign in
                 </button>
               </div>
-            </div>
+            ) : (
+              /* ---------- Form ---------- */
+              <form onSubmit={handleSubmit}>
+                <div className="mb-8">
+                  <h1 className="text-3xl font-semibold text-slate-900 mb-2">
+                    {resetMode ? "Set a new password" : "Forgot password?"}
+                  </h1>
+                  <p className="text-base text-slate-500">
+                    {resetMode
+                      ? "Choose a new password for your account."
+                      : "Enter your email and we will send you a link to reset your password."}
+                  </p>
+                </div>
 
-            <div className="flex justify-end mb-5">
-              <button
-                type="button"
-                onClick={onForgot}
-                className="text-xs font-medium text-cyan-600 hover:text-cyan-700"
-              >
-                Forgot password?
-              </button>
-            </div>
+                {resetMode ? (
+                  <>
+                    <div className="mb-5">
+                      <label htmlFor="new-password" className="block text-sm font-medium mb-2 text-slate-600">
+                        New password
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="new-password"
+                          type={showPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="At least 8 characters"
+                          className={`${inputClass} pr-12`}
+                          style={inputStyle}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 px-2 py-1 rounded-md text-xs font-medium text-slate-400 hover:text-slate-700 transition-colors"
+                        >
+                          {showPassword ? "Hide" : "Show"}
+                        </button>
+                      </div>
+                    </div>
 
-            {import.meta.env.DEV && (
-              <div className="mb-5 px-3.5 py-3 rounded-lg text-[11px] leading-relaxed" style={{ background: "#f8fafc", color: "#64748b", border: "1px solid #e2e8f0" }}>
-                Development hint: demo accounts <span className="font-mono">admin@smartmaint.ai</span> and{" "}
-                <span className="font-mono">operator@smartmaint.ai</span> (passwords are set in the backend <span className="font-mono">.env</span>).
-                Operators are view-only; admins can also manage alerts, maintenance, reports and users.
-              </div>
+                    <div className="mb-6">
+                      <label htmlFor="confirm-password" className="block text-sm font-medium mb-2 text-slate-600">
+                        Confirm password
+                      </label>
+                      <input
+                        id="confirm-password"
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        required
+                        value={confirm}
+                        onChange={(e) => setConfirm(e.target.value)}
+                        placeholder="Re-enter your password"
+                        className={inputClass}
+                        style={inputStyle}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="mb-6">
+                    <label htmlFor="forgot-email" className="block text-sm font-medium mb-2 text-slate-600">
+                      Email
+                    </label>
+                    <input
+                      id="forgot-email"
+                      type="email"
+                      autoComplete="username"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@company.com"
+                      className={inputClass}
+                      style={inputStyle}
+                    />
+                  </div>
+                )}
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="mb-5 px-4 py-3.5 rounded-lg text-sm"
+                    style={{ background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca" }}
+                  >
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-3.5 rounded-lg text-base font-semibold text-white transition-all duration-150"
+                  style={{
+                    background: loading ? "#0e6b8a" : "linear-gradient(135deg, #0891b2, #0284c7)",
+                    opacity: loading ? 0.8 : 1,
+                  }}
+                >
+                  {loading
+                    ? "Please wait..."
+                    : resetMode
+                      ? "Update password"
+                      : "Send reset link"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="w-full mt-3 py-3 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors"
+                >
+                  ← Back to sign in
+                </button>
+              </form>
             )}
-
-            {error && (
-              <div role="alert" className="mb-5 px-3.5 py-3 rounded-lg text-xs" style={{ background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca" }}>
-                {error}
-              </div>
-            )}
-
-            <button
-              type="submit" disabled={loading}
-              className="w-full py-3 rounded-lg text-sm font-semibold text-white transition-all duration-150"
-              style={{ background: loading ? "#0e6b8a" : "linear-gradient(135deg, #0891b2, #0284c7)", opacity: loading ? 0.8 : 1 }}
-            >
-              {loading ? "Signing in..." : "Sign in"}
-            </button>
-
-            <p className="text-center text-[11px] mt-6 text-slate-400">
-              AI-Based Predictive Maintenance · Domain-Adaptive Anomaly Detection
-            </p>
-          </form>
+          </div>
         </div>
       </div>
     </div>

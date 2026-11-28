@@ -29,5 +29,12 @@ async def login(credentials: LoginRequest, db=Depends(get_db)):
     if not verify_password(credentials.password, user_doc["password_hash"]):
         raise invalid
 
+    # Only checked after the password is correct, so this cannot be used to probe emails.
+    if user_doc.get("is_active", True) is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is deactivated. Please contact an administrator.",
+        )
+
     token = create_access_token(email=user_doc["email"], role=user_doc["role"])
     return TokenResponse(access_token=token, role=user_doc["role"])

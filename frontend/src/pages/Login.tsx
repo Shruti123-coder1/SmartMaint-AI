@@ -6,6 +6,7 @@ import Home from "../pages/Home";
 interface LoginProps {
   onLogin: (session: Session) => void;
   notice?: string | null;
+  onForgot: () => void;
 }
 
 const inputStyle = {
@@ -14,7 +15,7 @@ const inputStyle = {
   color: "#0f172a",
 } as const;
 
-export default function Login({ onLogin, notice }: LoginProps) {
+export default function Login({ onLogin, notice, onForgot }: LoginProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -133,7 +134,7 @@ export default function Login({ onLogin, notice }: LoginProps) {
             </div>
 
             {/* Password */}
-            <div className="mb-6">
+            <div className="mb-2">
               <label
                 htmlFor="password"
                 className="block text-sm font-medium mb-2 text-slate-600"
@@ -196,6 +197,17 @@ export default function Login({ onLogin, notice }: LoginProps) {
                   )}
                 </button>
               </div>
+            </div>
+
+            {/* Forgot password */}
+            <div className="flex justify-end mb-6">
+              <button
+                type="button"
+                onClick={onForgot}
+                className="text-sm font-medium text-cyan-600 hover:text-cyan-700 transition-colors"
+              >
+                Forgot password?
+              </button>
             </div>
 
             {/* Error Message */}

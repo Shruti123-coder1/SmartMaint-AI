@@ -109,6 +109,10 @@ export const api = {
   users: () => request<UserRecord[]>("GET", "/settings/users/"),
   createUser: (payload: { email: string; password: string; role: Role }) =>
     request<UserRecord>("POST", "/settings/users/", payload),
+  setUserActive: (email: string, is_active: boolean) =>
+    request<UserRecord>("PATCH", `/settings/users/${encodeURIComponent(email)}/status`, { is_active }),
+  deleteUser: (email: string) =>
+    request<{ message: string }>("DELETE", `/settings/users/${encodeURIComponent(email)}`),
 };
 
 /** Downloads a finished report as a .json file (the download needs the auth header, so a plain link would not work). */

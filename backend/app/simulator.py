@@ -1,7 +1,14 @@
 """
-Phase 12 - live data simulator.
+Phase 12 - live data hub (Live Monitor demo stream + WebSocket fan-out).
 
-Replays rows of the real datasets as a "live" sensor feed, scores every row
+NOTE: the main data path is now app/pipeline.py (sensor_sim.py -> POST /ingest ->
+pipeline; the fleet engine is the replay fallback). This file keeps
+
+  * the on-demand "Near an anomaly" demo stream of the Live Monitor, and
+  * the WebSocket registries: Live Monitor feed subscribers (`publish_feed`) and the
+    dashboard sockets (`broadcast_dashboard`).
+
+The demo stream replays rows of the real datasets as a "live" sensor feed, scores every row
 with the domain-adapted DAE+GRU model (same score_reading() as everywhere
 else, with the previous 9 readings as history so the GRU stage is active),
 saves it to MongoDB and pushes it to the WebSocket clients watching the
@@ -35,9 +42,7 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 from fastapi.concurrency import run_in_threadpool
-from pymongo import ReturnDocument
 
-from app.alerts_engine import raise_alert_if_needed
 from app.config import settings
 from app.db import get_database
 from app.ml.inference import score_reading
@@ -97,7 +102,8 @@ class LiveHub:
         self._data_lock = asyncio.Lock()
         self._indexes_done = False
         self.dashboard_clients: set = set()       # sockets watching the dashboard
-        self.external_until: dict[str, float] = {}  # machine -> time until a real device feeds it
+        self.feed_clients: dict = {}              # machine -> sockets of the Live Monitor following the sensor feed
+        self.external_until: dict[str, float] = {}  # unused since app/pipeline.py (kept so old code importing it still works)
 
     # ---------- public API (used by routers/ws_live.py) ----------
 
@@ -126,6 +132,32 @@ class LiveHub:
             with suppress(asyncio.CancelledError, Exception):
                 await stream.task
 
+    async def subscribe_feed(self, machine_id: str, websocket) -> None:
+        """Live Monitor in 'live feed' mode: receive every reading the pipeline scores for this machine."""
+        self.feed_clients.setdefault(machine_id, set()).add(websocket)
+
+    async def unsubscribe_feed(self, machine_id: str, websocket) -> None:
+        clients = self.feed_clients.get(machine_id)
+        if clients is None:
+            return
+        clients.discard(websocket)
+        if not clients:
+            self.feed_clients.pop(machine_id, None)
+
+    async def publish_feed(self, machine_id: str, message: dict) -> None:
+        for websocket in list(self.feed_clients.get(machine_id, ())):
+            try:
+                await websocket.send_json(message)
+            except Exception:  # noqa: BLE001  (client went away)
+                self.unsubscribe_feed_nowait(machine_id, websocket)
+
+    def unsubscribe_feed_nowait(self, machine_id: str, websocket) -> None:
+        clients = self.feed_clients.get(machine_id)
+        if clients is not None:
+            clients.discard(websocket)
+            if not clients:
+                self.feed_clients.pop(machine_id, None)
+
     async def shutdown(self) -> None:
         """Called when the app stops: end every stream and close its sockets."""
         streams = list(self._streams.values())
@@ -144,6 +176,11 @@ class LiveHub:
             with suppress(Exception):
                 await websocket.close(code=1001)
         self.dashboard_clients.clear()
+        for clients in list(self.feed_clients.values()):
+            for websocket in list(clients):
+                with suppress(Exception):
+                    await websocket.close(code=1001)
+        self.feed_clients.clear()
 
     # ---------- internals ----------
 
@@ -257,48 +294,12 @@ class LiveHub:
         return message
 
     async def _persist(self, db, message: dict, store_reading: bool = True) -> None:
-        """Save the reading, refresh the machine, raise an alert when the status got
-        worse, and tell the dashboards. A database hiccup must not stop the stream,
-        so failures are only logged."""
-        try:
-            sensors = {k: message[k] for k in ("temperature", "vibration", "humidity", "pressure", "energy")}
-            if store_reading:
-                await db.sensor_readings.insert_one(
-                    {
-                        "machineId": message["machineId"],
-                        "time": message["time"],
-                        **sensors,
-                        "anomalyScore": message["anomalyScore"],
-                        "live": True,
-                        "createdAt": datetime.now(timezone.utc),
-                    }
-                )
-            machine = await db.machines.find_one_and_update(
-                {"id": message["machineId"]},
-                {"$set": {
-                    "status": message["status"],
-                    "lastReading": message["time"],
-                    "anomalyScore": message["anomalyScore"],
-                    **sensors,
-                }},
-                projection={"_id": 0, "id": 1, "name": 1, "status": 1},
-                return_document=ReturnDocument.BEFORE,     # the document as it was before this reading
-            )
-        except Exception as exc:  # noqa: BLE001
-            print(f"[simulator] could not save reading for {message['machineId']}: {exc}")
-            return
-        if machine is None:
-            return
-        alert_created = await raise_alert_if_needed(db, machine, message)
-        await self.broadcast_dashboard(
-            {
-                "type": "fleet_update",
-                "machineId": message["machineId"],
-                "status": message["status"],
-                "previousStatus": machine.get("status"),
-                "alertCreated": alert_created,
-            }
-        )
+        """Save the reading, refresh the machine, raise alerts, tell the dashboards
+        (the shared implementation lives in app/pipeline.py)."""
+        from app.pipeline import persist_reading, pipeline
+
+        await persist_reading(db, message, store_reading=store_reading, hub=self)
+        await pipeline.touch(message["machineId"])     # the watchdog must not call a watched machine offline
 
     async def broadcast_dashboard(self, message: dict) -> None:
         for websocket in list(self.dashboard_clients):

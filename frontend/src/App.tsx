@@ -196,13 +196,19 @@ function Shell({
 }
 
 export default function App() {
-  const [session, setSession] = useState<Session | null>(
-    () => getSession()
-  );
+  // If the user opens the emailed reset link, always show the reset page,
+  // even if an old session is still saved in this browser.
+  const [session, setSession] = useState<Session | null>(() => {
+    if (new URLSearchParams(window.location.search).get("reset_token")) {
+      clearSession();
+      return null;
+    }
+    return getSession();
+  });
 
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Password reset token
+  // Password reset token (from the emailed link)
   const [resetToken, setResetToken] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).get("reset_token")
   );
@@ -236,14 +242,9 @@ export default function App() {
     setSession(null);
   }, []);
 
-  // Back to login
+  // Back to login (also removes ?reset_token=... from the address bar)
   const handleBackToLogin = useCallback(() => {
-    window.history.replaceState(
-      {},
-      "",
-      window.location.pathname
-    );
-
+    window.history.replaceState({}, "", window.location.pathname);
     setResetToken(null);
     setView("login");
   }, []);

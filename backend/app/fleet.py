@@ -1,44 +1,49 @@
 """
-Always-on fleet engine.
+Fleet engine = the REPLAY FALLBACK of the background monitoring.
 
-Without this, a machine only gets new readings while somebody has its Live
-Monitor open, so the dashboard shows frozen values. The fleet engine runs from
-server start-up to shutdown and gives EVERY machine (1-50) a new reading every
-FLEET_CYCLE_SECONDS:
+The main data path is   sensor_sim.py / real devices --HTTP--> POST /ingest --> pipeline.
+The fleet engine fills the gap when no sensor feeds a machine (for example the first demo, before
+sensor_sim.py is started): it replays dataset rows for every machine that
 
-    dataset row  ->  DAE+GRU model score  ->  machines / sensor_readings in MongoDB
-                 ->  alert + maintenance item when it got worse  ->  dashboard WebSocket
+  * is not being driven by the Live Monitor demo stream, and
+  * has never been fed by a real sensor since the server started
+    (a machine whose sensor went silent is NOT taken over: the watchdog reports it OFFLINE,
+     unless FLEET_FALLBACK_AFTER_SECONDS > 0).
 
-Machines that are being streamed by Live Monitor (LiveHub) or fed by a real
-device (POST /ingest/reading) are skipped, so one machine never gets two feeds.
-The dataset is replayed in file order (timestamps = now) and wraps around.
+Each replayed row goes through the same app/pipeline.py as a real sensor reading:
+    dataset row -> model score -> steady status -> machines / sensor_readings -> alerts / maintenance
+                -> dashboard + Live Monitor WebSockets
+Timestamps are the current time and the dataset wraps around ("replay").
+
+Speed: FLEET_CYCLE_SECONDS = time for one full round of all machines (default 15 s).
+A tick runs every second and handles n_machines / FLEET_CYCLE_SECONDS machines.
+
+If the engine ever crashes it restarts itself after 10 s instead of staying dead.
 """
 import asyncio
-import math
 import time
 from collections import deque
 from contextlib import suppress
-from datetime import datetime, timezone
-
-from fastapi.concurrency import run_in_threadpool
 
 from app.config import settings
-from app.db import get_database
 from app.ml.loader import get_artifacts
-from app.simulator import HISTORY_LEN, _score, SOURCE_MACHINE_MAX, hub
+from app.pipeline import HISTORY_LEN, BadReading, PipelineError, StaleReading, UnknownMachine, pipeline
+from app.simulator import hub
 
 TICK_SECONDS = 1.0
+RESTART_DELAY_SECONDS = 10.0
 
 
 class FleetEngine:
     def __init__(self):
-        self.task: asyncio.Task | None = None
+        self.task = None
         self.running_machines = 0
 
     def start(self) -> None:
         if settings.FLEET_ENABLED and self.task is None:
-            self.task = asyncio.create_task(self._run())
-            print(f"[fleet] started - every machine gets a reading every {settings.FLEET_CYCLE_SECONDS:g} s")
+            self.task = asyncio.create_task(self._supervise())
+            print(f"[fleet] replay fallback started - machines nobody feeds get a reading every "
+                  f"{settings.FLEET_CYCLE_SECONDS:g} s")
 
     async def stop(self) -> None:
         if self.task is not None and not self.task.done():
@@ -48,70 +53,76 @@ class FleetEngine:
         self.task = None
 
     @staticmethod
-    def _prime(rows: dict, features: list[str], cursor: int):
-        total = len(rows["values"])
-        cursor %= total
-        history = deque(
-            (dict(zip(features, rows["values"][i])) for i in range(max(0, cursor - HISTORY_LEN), cursor)),
-            maxlen=HISTORY_LEN,
-        )
-        return cursor, history
+    def _history_rows(rows: dict, features: list, cursor: int) -> list:
+        return [dict(zip(features, rows["values"][i].tolist())) for i in range(max(0, cursor - HISTORY_LEN), cursor)]
+
+    async def _supervise(self) -> None:
+        while True:
+            try:
+                await self._run()
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                print(f"[fleet] crashed: {exc!r} - restarting in {RESTART_DELAY_SECONDS:g} s")
+                await asyncio.sleep(RESTART_DELAY_SECONDS)
 
     async def _run(self) -> None:
-        try:
-            data = await hub._get_data()
-            features = get_artifacts()["model_config"]["features"]
-            db = get_database()
-            await hub._ensure_indexes(db)
+        data = await hub._get_data()
+        features = get_artifacts()["model_config"]["features"]
+        await hub._ensure_indexes(pipeline._db())
 
-            numbers = sorted(data)
-            self.running_machines = len(numbers)
-            state = {}
-            for number in numbers:
-                total = len(data[number]["values"])
-                start = hub.rng.randrange(HISTORY_LEN, total) if total > HISTORY_LEN else 0
-                state[number] = list(self._prime(data[number], features, start))   # [cursor, history]
+        numbers = sorted(data)
+        self.running_machines = len(numbers)
+        cursors = {}
+        for number in numbers:
+            total = len(data[number]["values"])
+            start = hub.rng.randrange(HISTORY_LEN, total) if total > HISTORY_LEN else 0
+            cursors[number] = start
+            await pipeline.prime(f"MCH-{number:03d}", self._history_rows(data[number], features, start))
 
-            per_tick = max(1, math.ceil(len(numbers) * TICK_SECONDS / max(1.0, settings.FLEET_CYCLE_SECONDS)))
-            order = deque(numbers)
+        order = deque(numbers)
+        credit = 0.0
+        while True:
+            started = time.monotonic()
+            credit += len(numbers) * TICK_SECONDS / max(1.0, settings.FLEET_CYCLE_SECONDS)
+            batch = int(credit)
+            credit -= batch
+            for _ in range(min(batch, len(numbers))):
+                number = order[0]
+                order.rotate(-1)
+                machine_id = f"MCH-{number:03d}"
+                if pipeline.fleet_should_skip(machine_id):
+                    continue
+                try:
+                    await self._step(data[number], cursors, features, number, machine_id)
+                except asyncio.CancelledError:
+                    raise
+                except (StaleReading, UnknownMachine, BadReading) as exc:
+                    print(f"[fleet] {machine_id} skipped: {exc}")
+                except PipelineError as exc:
+                    print(f"[fleet] {machine_id} skipped: {exc}")
+                except Exception as exc:  # noqa: BLE001  (one bad machine must not stop the fleet)
+                    print(f"[fleet] {machine_id} skipped: {exc!r}")
+            await asyncio.sleep(max(0.0, TICK_SECONDS - (time.monotonic() - started)))
 
-            while True:
-                started = time.monotonic()
-                for _ in range(per_tick):
-                    number = order[0]
-                    order.rotate(-1)
-                    machine_id = f"MCH-{number:03d}"
-                    if machine_id in hub.active_machines() or hub.external_until.get(machine_id, 0) > started:
-                        continue
-                    try:
-                        await self._step(db, data[number], state[number], features, number, machine_id)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:  # noqa: BLE001  (one bad machine must not stop the fleet)
-                        print(f"[fleet] {machine_id} skipped: {exc}")
-                await asyncio.sleep(max(0.0, TICK_SECONDS - (time.monotonic() - started)))
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            print(f"[fleet] stopped: {exc}")
-
-    async def _step(self, db, rows: dict, slot: list, features: list[str], number: int, machine_id: str) -> None:
-        cursor, history = slot
+    async def _step(self, rows: dict, cursors: dict, features: list, number: int, machine_id: str) -> None:
+        cursor = cursors[number]
         total = len(rows["values"])
-        domain = "source" if number <= SOURCE_MACHINE_MAX else "target"
-
-        sensor = dict(zip(features, (float(v) for v in rows["values"][cursor])))
-        result = await run_in_threadpool(_score, sensor, list(history), domain)
-        message = hub._build_message(
-            machine_id, sensor, result, cursor, total, bool(rows["anomaly"][cursor]), datetime.now(timezone.utc)
-        )
-        await hub._persist(db, message, store_reading=settings.FLEET_STORE_READINGS)
-
-        history.append(sensor)
-        cursor += 1
-        if cursor >= total:                      # wrapped around the dataset
-            cursor, history = self._prime(rows, features, HISTORY_LEN)
-        slot[0], slot[1] = cursor, history
+        values = dict(zip(features, (float(v) for v in rows["values"][cursor])))
+        try:
+            await pipeline.process(
+                machine_id, values, None, source="fleet",
+                replay={"index": cursor, "total": total},
+                ground_truth=bool(rows["anomaly"][cursor]),
+                store_reading=settings.FLEET_STORE_READINGS,
+            )
+        finally:
+            cursor += 1
+            if cursor >= total:                      # wrapped around the dataset
+                cursor = HISTORY_LEN % total
+                await pipeline.prime(machine_id, self._history_rows(rows, features, cursor))
+            cursors[number] = cursor
 
 
 fleet = FleetEngine()

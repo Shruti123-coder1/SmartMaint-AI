@@ -12,6 +12,7 @@ class UserInDB(BaseModel):
     email: EmailStr
     password_hash: str
     role: Role
+    is_active: bool = True
 
 
 class UserPublic(BaseModel):
@@ -19,6 +20,7 @@ class UserPublic(BaseModel):
 
     email: EmailStr
     role: Role
+    is_active: bool = True
 
 
 class LoginRequest(BaseModel):
@@ -39,3 +41,9 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str
     role: Role = "operator"
+
+
+class UserStatusUpdate(BaseModel):
+    """Body for PATCH /settings/users/{email}/status - admin only."""
+
+    is_active: bool

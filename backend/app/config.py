@@ -16,13 +16,30 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 1440
 
-    # --- Live fleet engine (always-on scoring of all 50 machines) ---
-    FLEET_ENABLED: bool = True
-    FLEET_CYCLE_SECONDS: float = 15.0      # every machine gets one new reading per cycle
-    FLEET_STORE_READINGS: bool = True      # also save readings (for the 24h trend chart)
-
-    # --- Device ingest (real sensors / ESP32 / PLC post here) ---
+    # --- Device ingest: the main data path (sensor_sim.py / real devices -> POST /ingest) ---
     INGEST_API_KEY: str = "change-me"
+    SENSOR_INTERVAL_SECONDS: float = 5.0   # how often each sensor is expected to report
+    INGEST_MAX_MISSING: int = 2            # a reading may miss up to this many sensor values (filled from the last reading)
+    INGEST_MAX_FUTURE_SECONDS: float = 300.0   # a timestamp further in the future than this is refused (422)
+
+    # --- Status stability (stops the status flickering reading by reading) ---
+    STATUS_ESCALATE_READINGS: int = 1      # readings in a row that must be worse before the status gets worse (1 = at once)
+    STATUS_RECOVER_READINGS: int = 3       # readings in a row that must be better before the status gets better
+    MAINTENANCE_SUSTAIN_READINGS: int = 3  # a WARNING only creates a maintenance item after this many abnormal readings in a row
+                                           # (a CRITICAL creates one immediately)
+
+    # --- Background watchdog: a sensor that stays silent is reported as offline ---
+    WATCHDOG_ENABLED: bool = True
+    WATCHDOG_INTERVAL_SECONDS: float = 15.0
+    STALE_AFTER_SECONDS: float = 120.0     # no reading for this long -> machine "idle" + "Sensor offline" alert
+
+    # --- Fleet engine = replay fallback for machines that no sensor feeds ---
+    FLEET_ENABLED: bool = True
+    FLEET_CYCLE_SECONDS: float = 15.0      # every fleet-fed machine gets one new reading per cycle
+    FLEET_STORE_READINGS: bool = True      # also save readings (for the 24h trend chart)
+    # A machine that was fed by a real sensor and then goes silent is reported OFFLINE (0).
+    # Set > 0 to let the fleet engine take that machine over again after this many silent seconds.
+    FLEET_FALLBACK_AFTER_SECONDS: float = 0.0
 
     # --- CORS ---
     CORS_ORIGINS: str = "http://localhost:5173"
