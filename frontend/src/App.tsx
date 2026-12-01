@@ -18,6 +18,7 @@ import Dashboard from "./screens/Dashboard";
 import MachinesList from "./screens/MachinesList";
 import LiveMonitor from "./screens/LiveMonitor";
 import Alerts from "./screens/Alerts";
+import History from "./screens/History";
 import Maintenance from "./screens/Maintenance";
 import Reports from "./screens/Reports";
 import ModelInsights from "./screens/ModelInsights";
@@ -104,6 +105,14 @@ function Shell({
         return (
           <LiveMonitor
             selectedMachineId={selectedMachineId}
+            onSelectMachine={handleSelectMachine}
+            onNavigate={handleNavigate}
+          />
+        );
+
+      case "history":
+        return (
+          <History
             onSelectMachine={handleSelectMachine}
             onNavigate={handleNavigate}
           />

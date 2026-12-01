@@ -18,15 +18,50 @@ export interface Machine {
   uptime: number;
 }
 
+export type AlertSeverity = "critical" | "warning" | "info";
+
+export interface AlertEvent {
+  time: string;
+  type: string; // started | escalated | acknowledged | recovered | resolved
+  severity?: string | null;
+  by?: string | null;
+}
+
 export interface Alert {
   id: string;
   timestamp: string;
   machineId: string;
   machineName: string;
-  severity: "critical" | "warning" | "info";
+  severity: AlertSeverity;
   failureType: string;
   status: "open" | "acknowledged" | "resolved";
   description: string;
+
+  startedAt?: string | null;
+  currentSeverity?: AlertSeverity | "normal" | null;
+  peakSeverity?: AlertSeverity | null;
+  lastSeenAt?: string | null;
+  lastScore?: number | null;
+  peakScore?: number | null;
+  readingCount?: number | null;
+  acknowledgedAt?: string | null;
+  acknowledgedBy?: string | null;
+  resolvedAt?: string | null;
+  resolvedBy?: string | null;
+  recoveredAt?: string | null;
+  endedAt?: string | null;
+  durationSeconds?: number | null;
+  closeReason?: "recovered" | "escalated" | "manual" | null;
+  events?: AlertEvent[] | null;
+}
+
+export interface AlertSummary {
+  total: number;
+  critical: number;
+  warning: number;
+  avgDurationSeconds?: number | null;
+  longestDurationSeconds?: number | null;
+  lastEndedAt?: string | null;
 }
 
 export interface MaintenanceItem {
@@ -65,6 +100,7 @@ export type Screen =
   | "dashboard"
   | "machines"
   | "livemonitor"
+  | "history"
   | "alerts"
   | "maintenance"
   | "reports"

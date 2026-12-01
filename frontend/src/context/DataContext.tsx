@@ -87,7 +87,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
       refresh: maintenance.refresh,
       busyId: maintenance.busyId,
       actionError: maintenance.actionError,
-      updateStatus: maintenance.updateStatus,
+      // Completing a job also closes the machine's alerts on the server, so reload them (and the machines) at once.
+      updateStatus: async (id, status) => {
+        await maintenance.updateStatus(id, status);
+        if (status === "completed") {
+          await alerts.refresh();
+          await machines.refresh();
+        }
+      },
     },
     thresholds: insights.data?.thresholds ?? null,
     live,
