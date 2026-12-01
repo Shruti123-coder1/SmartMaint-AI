@@ -24,6 +24,7 @@ const NAV_ITEMS: {
   { id: "machines", label: "Machines", icon: "⚙" },
   { id: "livemonitor", label: "Live Monitor", icon: "◉" },
   { id: "alerts", label: "Alerts", icon: "⚠" },
+  { id: "history", label: "History", icon: "🕘" },
   { id: "maintenance", label: "Maintenance", icon: "🔧", adminOnly: true },
   { id: "reports", label: "Reports", icon: "📄", adminOnly: true },
   { id: "modelinsights", label: "Model Insights", icon: "◈", adminOnly: true },
@@ -56,6 +57,13 @@ const ICON_SVG: Record<string, React.ReactElement> = {
   "◉": (
     <svg viewBox="0 0 20 20" fill="currentColor" className="size-4.5">
       <path d="M10 2a8 8 0 100 16A8 8 0 0010 2zm0 3a5 5 0 110 10A5 5 0 015 10zm0 3a2 2 0 100-4 2 2 0 000 4z" />
+    </svg>
+  ),
+
+  "🕘": (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="size-4.5">
+      <circle cx="10" cy="10" r="7.2" />
+      <path d="M10 5.8V10l2.8 1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   ),
 

@@ -18,6 +18,7 @@ interface HeaderProps {
 const SCREEN_LABELS: Record<Screen, string> = {
   machines: "Machines",
   livemonitor: "Live Monitor",
+  history: "History",
   alerts: "Alerts",
   maintenance: "Maintenance",
   reports: "Reports",
