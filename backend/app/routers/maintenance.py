@@ -20,9 +20,16 @@ Status rules for PATCH (an item only ever moves forward):
     completed   -> (final, cannot change)
 Anything else (going backwards, or "changing" to the same status) is
 rejected with 409 Conflict.
+
+When a job is COMPLETED, the machine's open alerts are resolved too (the work is done, so the
+incident is closed) - but only if the machine's sensors say Normal right now. If the machine
+still reports a problem, its alerts stay open.
 """
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.alerts_engine import ACTIVE_STATUSES, OFFLINE_FAILURE_TYPE, build_close_update
 from app.auth.dependencies import get_current_user
 from app.db import get_db
 from app.models.maintenance import (
@@ -31,6 +38,7 @@ from app.models.maintenance import (
     MaintenanceStatus,
     MaintenanceStatusUpdate,
 )
+from app.models.user import UserPublic
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -52,6 +60,23 @@ def _normalise_id(item_id: str) -> str:
 def _urgency_key(item: dict):
     # risk first, then earliest due date (ISO strings sort correctly), then id.
     return (_RISK_RANK.get(item.get("risk"), 99), item.get("dueDate", ""), item.get("id", ""))
+
+
+async def _close_alerts_after_maintenance(db, machine_id: str, who: str) -> None:
+    """Work is done -> close the machine's open alerts, unless its sensors still report a problem."""
+    machine = await db.machines.find_one({"id": machine_id}, {"_id": 0, "status": 1})
+    if machine is None or machine.get("status") != "normal":
+        return
+    when = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    docs = await db.alerts.find(
+        {"machineId": machine_id, "status": {"$in": ACTIVE_STATUSES}, "failureType": {"$ne": OFFLINE_FAILURE_TYPE}},
+        {"_id": 0},
+    ).to_list(length=None)
+    for doc in docs:
+        await db.alerts.update_one(
+            {"id": doc["id"], "status": {"$in": ACTIVE_STATUSES}},
+            {"$set": build_close_update(doc, when, "manual", who, recovered=False)},
+        )
 
 
 async def _get_item_or_404(db, item_id: str) -> dict:
@@ -103,6 +128,7 @@ async def update_maintenance_status(
     item_id: str,
     payload: MaintenanceStatusUpdate,
     db=Depends(get_db),
+    current_user: UserPublic = Depends(get_current_user),
 ):
     item_id = _normalise_id(item_id)
     current = await _get_item_or_404(db, item_id)
@@ -131,5 +157,8 @@ async def update_maintenance_status(
             status_code=status.HTTP_409_CONFLICT,
             detail="Item was changed by someone else; reload it and try again.",
         )
+
+    if new_status == "completed":
+        await _close_alerts_after_maintenance(db, current["machineId"], current_user.email)
 
     return await _get_item_or_404(db, item_id)
