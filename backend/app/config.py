@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     INGEST_MAX_FUTURE_SECONDS: float = 300.0   # a timestamp further in the future than this is refused (422)
 
     # --- Status stability (stops the status flickering reading by reading) ---
-    STATUS_ESCALATE_READINGS: int = 1      # readings in a row that must be worse before the status gets worse (1 = at once)
+    STATUS_ESCALATE_READINGS: int = 2      # readings in a row that must be worse before the status gets worse (1 = at once)
     STATUS_RECOVER_READINGS: int = 3       # readings in a row that must be better before the status gets better
     MAINTENANCE_SUSTAIN_READINGS: int = 3  # a WARNING only creates a maintenance item after this many abnormal readings in a row
                                            # (a CRITICAL creates one immediately)
