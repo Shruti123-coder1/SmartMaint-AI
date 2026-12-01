@@ -22,6 +22,14 @@ async def lifespan(app: FastAPI):
     db_ok = await ping_db()
     if db_ok:
         print("[startup] MongoDB connection OK")
+        # Remove the old demo maintenance items (seed_db.py). Items the backend makes carry source="auto" and stay.
+        try:
+            from app.db import get_database
+            removed = await get_database().maintenance_items.delete_many({"source": {"$ne": "auto"}})
+            if removed.deleted_count:
+                print(f"[startup] removed {removed.deleted_count} old demo maintenance items")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[startup] WARNING: could not clean old maintenance items - {exc}")
     else:
         print("[startup] WARNING: MongoDB connection FAILED - check MONGODB_URI in .env")
 
