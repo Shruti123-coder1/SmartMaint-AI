@@ -276,17 +276,22 @@ async def main():
         statuses.append((await p.process("MCH-001", vals(t), ts(i)))["status"])
     check("status: worse at once, better only after 3 good readings", statuses == ["normal", "critical", "critical", "critical", "normal", "normal"], str(statuses))
     check("one critical -> exactly one alert", len([a for a in db.alerts.docs if a["failureType"] != alerts_engine.OFFLINE_FAILURE_TYPE]) == 1)
-    check("critical alert also creates a maintenance item (risk high)", len(db.maintenance.docs) == 1 and db.maintenance.docs[0]["risk"] == "high")
+    check("one critical spike -> alert but NO maintenance item (it went away again)", len(db.maintenance_items.docs) == 0)
+
+    p, db, hub, clock, log = build()
+    for i in range(3):
+        await p.process("MCH-001", vals(105), ts(i))
+    check("3 critical readings in a row (sustained) -> maintenance item (risk high)", len(db.maintenance_items.docs) == 1 and db.maintenance_items.docs[0]["risk"] == "high")
 
     p, db, hub, clock, log = build()
     await p.process("MCH-002", vals(95), ts(0))
-    check("one WARNING -> alert but NO maintenance item", len(db.alerts.docs) == 1 and len(db.maintenance.docs) == 0)
+    check("one WARNING -> alert but NO maintenance item", len(db.alerts.docs) == 1 and len(db.maintenance_items.docs) == 0)
     await p.process("MCH-002", vals(95), ts(1))
     await p.process("MCH-002", vals(95), ts(2))
-    check("3 abnormal readings in a row (sustained) -> maintenance item (risk medium)", len(db.maintenance.docs) == 1 and db.maintenance.docs[0]["risk"] == "medium")
+    check("3 abnormal readings in a row (sustained) -> maintenance item (risk medium)", len(db.maintenance_items.docs) == 1 and db.maintenance_items.docs[0]["risk"] == "medium")
     check("sustained warnings did not duplicate the alert", len(db.alerts.docs) == 1)
     await p.process("MCH-002", vals(105), ts(3))
-    check("warning -> critical raises a NEW critical alert and upgrades the maintenance item", len(db.alerts.docs) == 2 and db.maintenance.docs[0]["risk"] == "high")
+    check("warning -> critical raises a NEW critical alert and upgrades the maintenance item", len(db.alerts.docs) == 2 and db.maintenance_items.docs[0]["risk"] == "high")
     check("GRU history grows by one reading each time", [h for h, _ in log] == [0, 1, 2, 3], str([h for h, _ in log]))
 
     # --- history length for the GRU

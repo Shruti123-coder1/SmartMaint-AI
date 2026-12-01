@@ -13,6 +13,12 @@ Examples (run from the backend/ folder, backend already running):
     python scripts/sensor_sim.py --machines 27,28,35 --anomaly-machines 1
     python scripts/sensor_sim.py --dropout 0.05 --stale-prob 0.02 --interval 2
 
+Realistic faults (default): the dataset has a "bad" reading about every 11th row, which on 50 machines
+would mean a new alert every few seconds. So the machines replay only normal rows, and every
+--fault-gap-min..--fault-gap-max seconds ONE random machine (any of the 50) gets a real fault: a real
+anomaly row of the dataset is repeated for --fault-ticks readings, then that machine is normal again.
+Use --natural to replay the dataset exactly as it is (many alerts, good for load tests).
+
 If the backend is down or restarting, each machine KEEPS its readings in a small
 buffer (--buffer, default 300) and sends them, oldest first with their original
 timestamps, when the backend is back. Readings the backend refuses for good
@@ -40,6 +46,7 @@ from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
 
 FEATURES = ["temperature", "vibration", "humidity", "pressure", "energy_consumption"]
@@ -140,11 +147,11 @@ async def flush(args, pool, url, buffer, stats):
         sent += 1
 
 
-async def run_machine(args, pool, number, rows, start_anomaly, stats, stop_at):
+async def run_machine(args, pool, number, rows, start_anomaly, stats, stop_at, faults):
     url = f"{args.base_url}/ingest/MCH-{number:03d}"
     total = len(rows["values"])
     cursor = random.randrange(total)
-    if start_anomaly:
+    if args.natural and start_anomaly:
         candidates = [i for i in range(total) if rows["anomaly"][i]]
         if candidates:
             cursor = max(0, random.choice(candidates) - ANOMALY_LEAD)
@@ -158,7 +165,19 @@ async def run_machine(args, pool, number, rows, start_anomaly, stats, stop_at):
 
         now = datetime.now(timezone.utc)
         payload = {"timestamp": now.isoformat(timespec="milliseconds")}
-        for name, value in zip(FEATURES, rows["values"][cursor]):
+        fault = faults.get(number)
+        if fault and fault["ticks"] > 0:                       # a fault is running: the bad reading stays (with a little noise)
+            fault["ticks"] -= 1
+            values = fault["values"] * (1 + np.random.uniform(-0.02, 0.02, len(FEATURES)))
+        else:
+            if not args.natural:                               # normal operation: skip the dataset's bad rows
+                for _ in range(total):
+                    if not rows["anomaly"][cursor]:
+                        break
+                    cursor = (cursor + 1) % total
+            values = rows["values"][cursor]
+            cursor = (cursor + 1) % total
+        for name, value in zip(FEATURES, values):
             if math.isfinite(value) and random.random() >= args.dropout:   # dropout = missing value
                 payload[name] = float(value)
         last_stamp = now
@@ -174,11 +193,30 @@ async def run_machine(args, pool, number, rows, start_anomaly, stats, stop_at):
             status, _ = await loop.run_in_executor(pool, post, url, args.api_key, old)
             stats["status"][status] += 1
 
-        cursor = (cursor + 1) % total
         next_send += args.interval * (1 + random.uniform(-args.jitter, args.jitter))
         if next_send < time.monotonic():           # backend slower than the interval: do not burst
             next_send = time.monotonic()
     stats["left_in_buffer"] += len(buffer)
+
+
+def start_fault(args, number, rows, faults):
+    candidates = [i for i in range(len(rows["values"])) if rows["anomaly"][i]]
+    if not candidates:
+        return
+    faults[number] = {"ticks": args.fault_ticks, "values": rows["values"][random.choice(candidates)].copy()}
+    print(f"[sensor_sim] fault on MCH-{number:03d} for {args.fault_ticks} readings (about {args.fault_ticks * args.interval:.0f}s)")
+
+
+async def fault_scheduler(args, machines, data, faults, first, stop_at):
+    """One random machine at a time gets a fault, with a random pause in between."""
+    for number in first:
+        start_fault(args, number, data[number], faults)
+    while time.monotonic() < stop_at:
+        await asyncio.sleep(random.uniform(args.fault_gap_min, args.fault_gap_max))
+        free = [m for m in machines if faults.get(m, {}).get("ticks", 0) <= 0]
+        if free:
+            number = random.choice(free)
+            start_fault(args, number, data[number], faults)
 
 
 async def reporter(args, stats, stop_at):
@@ -230,7 +268,11 @@ async def main():
     parser.add_argument("--buffer", type=int, default=300, help="readings kept per machine while the backend is unreachable")
     parser.add_argument("--max-flush", type=int, default=10, help="max buffered readings sent per tick after an outage")
     parser.add_argument("--stale-prob", type=float, default=0.0, help="chance of sending an old timestamp (expect 409)")
-    parser.add_argument("--anomaly-machines", type=int, default=0, help="how many machines start just before a real anomaly")
+    parser.add_argument("--anomaly-machines", type=int, default=0, help="how many machines have a fault right at the start")
+    parser.add_argument("--natural", action="store_true", help="replay the dataset as it is (very many bad readings) instead of rare, random faults")
+    parser.add_argument("--fault-gap-min", type=float, default=90.0, help="fewest seconds between two faults (any machine)")
+    parser.add_argument("--fault-gap-max", type=float, default=240.0, help="most seconds between two faults (any machine)")
+    parser.add_argument("--fault-ticks", type=int, default=8, help="how many readings in a row a fault lasts")
     parser.add_argument("--duration", type=float, default=0, help="seconds to run, 0 = until Ctrl+C")
     parser.add_argument("--report-every", type=float, default=60.0, help="print a status line every N seconds (0 = off)")
     parser.add_argument("--raw-path", default="./data/smart_manufacturing_data.csv")
@@ -250,13 +292,16 @@ async def main():
     stats = {"latency": [], "status": Counter(), "retries": 0, "dropped": 0, "max_buffer": 0,
              "left_in_buffer": 0, "warned": set()}
     stop_at = time.monotonic() + args.duration if args.duration > 0 else float("inf")
+    faults: dict = {}
     print(f"Sending to {args.base_url}/ingest for {len(machines)} machine(s) every ~{args.interval}s. Ctrl+C to stop.")
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=len(machines) + 4) as pool:
         tasks = [
-            asyncio.create_task(run_machine(args, pool, m, data[m], m in anomaly_set, stats, stop_at))
+            asyncio.create_task(run_machine(args, pool, m, data[m], m in anomaly_set, stats, stop_at, faults))
             for m in machines
         ]
+        if not args.natural:
+            tasks.append(asyncio.create_task(fault_scheduler(args, machines, data, faults, sorted(anomaly_set), stop_at)))
         if args.report_every > 0:
             tasks.append(asyncio.create_task(reporter(args, stats, stop_at)))
         try:
