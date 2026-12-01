@@ -1,5 +1,5 @@
 import type {
-  Alert, ExplainResult, HealthInfo, LoginResponse, Machine, MaintenanceItem, ModelInsights,
+  Alert, AlertSummary, ExplainResult, HealthInfo, LoginResponse, Machine, MaintenanceItem, ModelInsights,
   Report, ReportContent, Role, SensorReading, TrendPoint, UserRecord,
 } from "../types";
 import { getToken, handleUnauthorized } from "./auth";
@@ -76,6 +76,29 @@ const toMaintenance = (item: MaintenanceApi): MaintenanceItem => ({
   confidence: Math.round(item.confidence * 100), // the UI shows a percentage
 });
 
+/** Filters of the incident History (the backend's GET /alerts and GET /alerts/summary). */
+export interface AlertQuery {
+  view?: "active" | "history";
+  machineId?: string | null;
+  severity?: "critical" | "warning" | null;
+  /** UTC text, e.g. 2026-11-22T00:00:00 */
+  dateFrom?: string | null;
+  limit?: number;
+  offset?: number;
+}
+
+function alertQueryString(query: AlertQuery): string {
+  const params = new URLSearchParams();
+  if (query.view) params.set("view", query.view);
+  if (query.machineId) params.set("machineId", query.machineId);
+  if (query.severity) params.set("severity", query.severity);
+  if (query.dateFrom) params.set("dateFrom", query.dateFrom);
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset) params.set("offset", String(query.offset));
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
 export const api = {
   login: (email: string, password: string) =>
     request<LoginResponse>("POST", "/auth/login", { email, password }, { auth: false }),
@@ -86,6 +109,11 @@ export const api = {
     request<SensorReading[]>("GET", `/machines/${encodeURIComponent(machineId)}/history?limit=${limit}`),
 
   alerts: (limit = 500) => request<Alert[]>("GET", `/alerts?limit=${limit}`),
+  /** One page of alerts with filters (used by the History). */
+  alertsPage: (query: AlertQuery) => request<Alert[]>("GET", `/alerts${alertQueryString(query)}`),
+  /** Count / average / longest duration of the same History filters. */
+  alertSummary: (query: AlertQuery) =>
+    request<AlertSummary>("GET", `/alerts/summary${alertQueryString({ ...query, view: undefined, limit: undefined, offset: undefined })}`),
   updateAlert: (id: string, status: Alert["status"]) =>
     request<Alert>("PATCH", `/alerts/${encodeURIComponent(id)}`, { status }),
 
