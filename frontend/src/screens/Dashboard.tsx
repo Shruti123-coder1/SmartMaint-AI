@@ -3,7 +3,10 @@ import type { Screen } from "../types";
 import { useData } from "../context/DataContext";
 import { useAnomalyTrend } from "../hooks/useModelMetrics";
 import { ErrorBlock, LoadingBlock, EmptyBlock } from "../components/Feedback";
-import { fmtDate, fmtDateTime, fmtScore } from "../lib/format";
+import { fmtDate, fmtIstDateTime, fmtScore } from "../lib/format";
+import { conditionHint, conditionOf } from "../lib/attention";
+import { useConditions } from "../hooks/useConditions";
+import StateIcon from "../components/StateIcon";
 import StatusBadge from "../components/StatusBadge";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 
@@ -14,12 +17,25 @@ interface DashboardProps {
   onNavigate: (screen: Screen) => void;
 }
 
-const STATUS_DOT: Record<string, string> = {
-  normal: "#22c55e",
-  warning: "#f59e0b",
-  critical: "#ef4444",
-  idle: "#94a3b8",
+/** Box of a machine on the grid. Health = green / amber / red. Open work = tinted box (violet / sky blue) with an outline + icon. */
+const TILE: Record<string, { bg: string; border: string }> = {
+  normal:   { bg: "rgba(34,197,94,0.10)",  border: "rgba(34,197,94,0.35)" },
+  warning:  { bg: "rgba(245,158,11,0.14)", border: "rgba(245,158,11,0.55)" },
+  critical: { bg: "rgba(239,68,68,0.14)",  border: "rgba(239,68,68,0.60)" },
+  awaiting: { bg: "rgba(139,92,246,0.14)", border: "#8b5cf6" },
+  review:   { bg: "rgba(14,165,233,0.14)", border: "#0ea5e9" },
+  idle:     { bg: "rgba(148,163,184,0.10)", border: "rgba(148,163,184,0.40)" },
 };
+
+/** The mark inside a box: nothing for Normal, a warning triangle, a solid red dot, a wrench, an eye. */
+function TileMark({ cond }: { cond: string }) {
+  if (cond === "warning") return <span style={{ color: "#f59e0b" }}><StateIcon kind="warning" className="size-4" /></span>;
+  if (cond === "critical") return <span className="size-3.5 rounded-full" style={{ background: "#ef4444" }} />;
+  if (cond === "awaiting") return <span style={{ color: "#8b5cf6" }}><StateIcon kind="awaiting" className="size-4" /></span>;
+  if (cond === "review") return <span style={{ color: "#0ea5e9" }}><StateIcon kind="review" className="size-4" /></span>;
+  if (cond === "idle") return <span className="size-2 rounded-full" style={{ background: "#94a3b8" }} />;
+  return null; // normal
+}
 
 const KPI_ICONS: Record<string, React.ReactElement> = {
   "⚙": <svg viewBox="0 0 20 20" fill="currentColor" className="size-5"><path fillRule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clipRule="evenodd" /></svg>,
@@ -49,16 +65,20 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
   const trend = useAnomalyTrend(24, undefined, 15_000);
 
   const machineList = machines.items;
+  const attention = useConditions(); // what is still open per machine (alerts not resolved, maintenance not completed)
   const recentAlerts = alerts.items.slice(0, 5); // the backend sends the newest first
-  const normalCount = machineList.filter((m) => m.status === "normal").length;
-  const openAlerts = alerts.items.filter((a) => a.status === "open");
-  const openCritical = openAlerts.filter((a) => a.severity === "critical").length;
+  const conditions = machineList.map((m) => conditionOf(m.status, attention.get(m.id)));
+  const normalCount = conditions.filter((c) => c === "normal").length;               // normal AND nothing open
+  const awaitingCount = conditions.filter((c) => c === "awaiting").length;           // sensors normal, maintenance not done
+  const reviewCount = conditions.filter((c) => c === "review").length;               // sensors normal, alert not resolved
+  const openAlerts = alerts.items.filter((a) => a.status !== "resolved");            // same as the Alerts page
+  const openCritical = openAlerts.filter((a) => (a.peakSeverity ?? a.severity) === "critical").length;
   const dueItems = maintenance.items.filter((m) => m.status !== "completed");
   const nextDue = dueItems.map((m) => m.dueDate).sort()[0];
 
-  const kpis: { label: string; value: string; sub?: string; icon: string; color: string; bg: string }[] = [
+  const kpis: { label: string; value: string; sub?: string; subColor?: string; icon: string; color: string; bg: string }[] = [
     { label: "Total Machines",  value: String(machineList.length), icon: "⚙", color: "#0891b2", bg: "rgba(8,145,178,0.08)" },
-    { label: "Running Normal",  value: String(normalCount), sub: machineList.length ? `${Math.round((normalCount / machineList.length) * 100)}% of fleet` : "-", icon: "✓", color: "#22c55e", bg: "rgba(34,197,94,0.08)" },
+    { label: "Running Normal",  value: String(normalCount), sub: !machineList.length ? "-" : awaitingCount + reviewCount > 0 ? [awaitingCount ? `${awaitingCount} awaiting maintenance` : "", reviewCount ? `${reviewCount} need review` : ""].filter(Boolean).join(" · ") : `${Math.round((normalCount / machineList.length) * 100)}% of machines`, subColor: awaitingCount + reviewCount > 0 ? "#0ea5e9" : undefined, icon: "✓", color: "#22c55e", bg: "rgba(34,197,94,0.08)" },
     { label: "Open Alerts",     value: String(openAlerts.length), sub: `${openCritical} critical`, icon: "⚠", color: "#ef4444", bg: "rgba(239,68,68,0.08)" },
     { label: "Maintenance Due", value: String(dueItems.length), sub: nextDue ? `Next: ${fmtDate(nextDue)}` : "Nothing pending", icon: "🔧", color: "#f59e0b", bg: "rgba(245,158,11,0.08)" },
   ];
@@ -89,7 +109,7 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
               <div>
                 <div className="text-2xl font-bold text-slate-800 leading-none">{k.value}</div>
                 <div className="text-xs text-slate-500 mt-1">{k.label}</div>
-                {k.sub && <div className="text-[10px] mt-0.5 font-medium" style={{ color: k.color }}>{k.sub}</div>}
+                {k.sub && <div className="text-[10px] mt-0.5 font-medium" style={{ color: k.subColor ?? k.color }}>{k.sub}</div>}
               </div>
             </div>
           ))}
@@ -105,31 +125,36 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
                 <p className="text-xs text-slate-400 mt-0.5">{machineList.length} machines — click to open Live Monitor</p>
               </div>
               <div className="flex items-center gap-3 text-[10px] text-slate-500">
-                {[["normal","#22c55e","Normal"],["warning","#f59e0b","Warning"],["critical","#ef4444","Critical"]].map(([k,c,l]) => (
-                  <span key={k} className="flex items-center gap-1">
-                    <span className="size-2 rounded-full" style={{ background: c as string }} />{l}
-                  </span>
-                ))}
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-sm" style={{ background: "rgba(34,197,94,0.35)", border: "1px solid rgba(34,197,94,0.6)" }} />Normal</span>
+                <span className="flex items-center gap-1" style={{ color: "#f59e0b" }}><StateIcon kind="warning" className="size-3.5" /><span className="text-slate-500">Warning</span></span>
+                <span className="flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: "#ef4444" }} />Critical</span>
+                <span className="flex items-center gap-1" style={{ color: "#8b5cf6" }}><StateIcon kind="awaiting" className="size-3.5" /><span className="text-slate-500">Awaiting maintenance</span></span>
+                <span className="flex items-center gap-1" style={{ color: "#0ea5e9" }}><StateIcon kind="review" className="size-3.5" /><span className="text-slate-500">Needs review</span></span>
               </div>
             </div>
             <div className="p-3 sm:p-4 grid grid-cols-5 sm:grid-cols-7 md:grid-cols-10 gap-1.5">
-              {machineList.map(m => (
-                <button
-                  key={m.id}
-                  onClick={() => { onSelectMachine(m.id); onNavigate("livemonitor"); }}
-                  title={`${m.id} — ${m.name}\nStatus: ${m.status}\nAnomaly score: ${fmtScore(m.anomalyScore)}`}
-                  className="group relative aspect-square rounded-md flex flex-col items-center justify-center transition-all duration-150 hover:scale-110 hover:shadow-md hover:z-10"
-                  style={{
-                    background: m.status === "normal" ? "rgba(34,197,94,0.1)" : m.status === "warning" ? "rgba(245,158,11,0.1)" : m.status === "critical" ? "rgba(239,68,68,0.1)" : "rgba(148,163,184,0.1)",
-                    border: `1.5px solid ${m.id === selectedMachineId ? "#0891b2" : STATUS_DOT[m.status] + "50"}`,
-                    outline: m.id === selectedMachineId ? "2px solid #0891b2" : "none",
-                    outlineOffset: 1,
-                  }}
-                >
-                  <span className="size-2 rounded-full" style={{ background: STATUS_DOT[m.status] }} />
-                  <span className="text-[8px] font-mono font-medium mt-0.5 text-slate-500">{m.id.replace("MCH-","")}</span>
-                </button>
-              ))}
+              {machineList.map(m => {
+                const att = attention.get(m.id);
+                const cond = conditionOf(m.status, att);
+                const hint = conditionHint(cond, att);
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => { onSelectMachine(m.id); onNavigate("livemonitor"); }}
+                    title={`${m.id} — ${m.name}\nSensors: ${m.status}\nAnomaly score: ${fmtScore(m.anomalyScore)}${hint ? `\n${cond === "awaiting" ? "Awaiting maintenance" : "Needs review"}: ${hint}` : ""}`}
+                    className="group relative aspect-square rounded-md flex flex-col items-center justify-center transition-all duration-150 hover:scale-110 hover:shadow-md hover:z-10"
+                    style={{
+                      background: TILE[cond].bg,
+                      border: `1.5px solid ${m.id === selectedMachineId ? "#0891b2" : TILE[cond].border}`,
+                      outline: m.id === selectedMachineId ? "2px solid #0891b2" : "none",
+                      outlineOffset: 1,
+                    }}
+                  >
+                    <span className="h-4 flex items-center justify-center"><TileMark cond={cond} /></span>
+                    <span className="text-[8px] font-mono font-medium mt-0.5 text-slate-500">{m.id.replace("MCH-","")}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -153,7 +178,7 @@ export default function Dashboard({ selectedMachineId, onSelectMachine, onNaviga
                     <StatusBadge status={a.severity} />
                   </div>
                   <div className="text-[11px] text-slate-500">{a.machineName} · {a.machineId}</div>
-                  <div className="text-[10px] text-slate-400 font-mono mt-0.5">{fmtDateTime(a.timestamp)}</div>
+                  <div className="text-[10px] text-slate-400 font-mono mt-0.5">{fmtIstDateTime(a.startedAt ?? a.timestamp)} IST · {a.status}</div>
                 </div>
               ))}
             </div>

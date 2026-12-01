@@ -8,6 +8,8 @@ import type { LiveStatus, Scenario } from "../lib/ws";
 import { LEVEL_COLOR, featureLabel, fmtDateTimeSec, fmtScore, levelOf, readingKey, type Level } from "../lib/format";
 import { ErrorBlock, LoadingBlock } from "../components/Feedback";
 import StatusBadge from "../components/StatusBadge";
+import { conditionOf } from "../lib/attention";
+import { useConditions } from "../hooks/useConditions";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 
 interface LiveMonitorProps {
@@ -200,6 +202,8 @@ export default function LiveMonitor({ selectedMachineId, onSelectMachine }: Live
   const score = latest?.anomalyScore ?? latestPoint?.anomalyScore ?? machine?.anomalyScore ?? 0;
   const level: Level = latest ? SEVERITY_LEVEL[latest.severity] : levelOf(score, thresholds);
   const status: MachineStatus = latest?.status ?? machine?.status ?? "normal";
+  const attention = useConditions();
+  const condition = conditionOf(status, attention.get(machineId)); // "awaiting" / "review" when sensors are normal but work is still open
   const isAnomalous = level !== "normal";
   const topKey = isAnomalous && latest ? readingKey(latest.dominantSensor) : null;
 
@@ -227,6 +231,7 @@ export default function LiveMonitor({ selectedMachineId, onSelectMachine }: Live
                 <span className="text-slate-400 text-xs">—</span>
                 <span className="text-sm font-semibold text-slate-700">{machine?.name ?? ""}</span>
                 <StatusBadge status={status} size="md" />
+                {(condition === "awaiting" || condition === "review") && <StatusBadge status={condition} size="md" />}
                 {isAnomalous && (
                   <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold animate-pulse" style={{ background: `${LEVEL_COLOR[level]}1a`, color: LEVEL_COLOR[level] }}>
                     ⚠ {level === "critical" ? "Anomaly Detected" : "Warning"}

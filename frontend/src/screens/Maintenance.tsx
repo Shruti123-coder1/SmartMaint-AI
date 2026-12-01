@@ -91,7 +91,7 @@ export default function Maintenance({ onSelectMachine, onNavigate }: Maintenance
                       style={{ background: badgeColor }}
                       onMouseEnter={e => { e.currentTarget.style.opacity = "0.85"; }}
                       onMouseLeave={e => { e.currentTarget.style.opacity = "1"; }}
-                    >Schedule</button>
+                    >Schedule job</button>
                   )}
                   {m.status === "scheduled" && (
                     <button
@@ -99,7 +99,7 @@ export default function Maintenance({ onSelectMachine, onNavigate }: Maintenance
                       onClick={() => complete(m.id)}
                       className="flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors text-white"
                       style={{ background: "#22c55e" }}
-                    >Mark Complete</button>
+                    >Job done</button>
                   )}
                 </div>
 
@@ -108,7 +108,7 @@ export default function Maintenance({ onSelectMachine, onNavigate }: Maintenance
                     <svg viewBox="0 0 12 12" fill="currentColor" className="size-3">
                       <path fillRule="evenodd" d="M1 4a1 1 0 011-1h8a1 1 0 011 1v6a1 1 0 01-1 1H2a1 1 0 01-1-1V4zm2-3a1 1 0 00-1 1h8a1 1 0 00-1-1V1zm-1 4h8v5H2V5z" clipRule="evenodd" />
                     </svg>
-                    Maintenance Scheduled
+                    Job scheduled
                   </div>
                 )}
               </div>

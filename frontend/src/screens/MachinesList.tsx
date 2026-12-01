@@ -1,9 +1,11 @@
 import { useState } from "react";
-import type { Machine, Screen, MachineStatus } from "../types";
+import type { Machine, Screen } from "../types";
 import { useData } from "../context/DataContext";
 import { ErrorBlock, LoadingBlock } from "../components/Feedback";
 import { LEVEL_COLOR, fmtDateTime, fmtScore, levelOf, scoreBarPct } from "../lib/format";
 import StatusBadge from "../components/StatusBadge";
+import { conditionOf } from "../lib/attention";
+import { useConditions } from "../hooks/useConditions";
 
 interface MachinesListProps {
   selectedMachineId: string | null;
@@ -12,25 +14,28 @@ interface MachinesListProps {
   searchQuery: string;
 }
 
-const STATUS_FILTERS: { label: string; value: MachineStatus | "all" }[] = [
+const STATUS_FILTERS: { label: string; value: string }[] = [
   { label: "All", value: "all" },
   { label: "Normal", value: "normal" },
   { label: "Warning", value: "warning" },
   { label: "Critical", value: "critical" },
+  { label: "Awaiting maintenance", value: "awaiting" },
 ];
 
 export default function MachinesList({ selectedMachineId, onSelectMachine, onNavigate, searchQuery }: MachinesListProps) {
-  const [statusFilter, setStatusFilter] = useState<MachineStatus | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
   const [sortKey, setSortKey] = useState<keyof Machine>("id");
   const [sortAsc, setSortAsc] = useState(true);
   const [localSearch, setLocalSearch] = useState(searchQuery);
 
   const { machines, thresholds } = useData();
+  const attention = useConditions();
+  const conditionFor = (m: Machine) => conditionOf(m.status, attention.get(m.id));
   const query = localSearch || searchQuery;
 
   const filtered = [...machines.items]
     .filter(m =>
-      (statusFilter === "all" || m.status === statusFilter) &&
+      (statusFilter === "all" || (statusFilter === "awaiting" ? ["awaiting", "review"].includes(conditionFor(m)) : conditionFor(m) === statusFilter)) &&
       (query === "" || m.id.toLowerCase().includes(query.toLowerCase()) || m.name.toLowerCase().includes(query.toLowerCase()) || m.location.toLowerCase().includes(query.toLowerCase()))
     )
     .sort((a, b) => {
@@ -144,7 +149,7 @@ export default function MachinesList({ selectedMachineId, onSelectMachine, onNav
                       </td>
                       <td className="px-4 py-3 text-slate-700 whitespace-nowrap text-xs">{m.name}</td>
                       <td className="px-4 py-3 text-slate-500 text-xs font-mono">{m.location}</td>
-                      <td className="px-4 py-3"><StatusBadge status={m.status} /></td>
+                      <td className="px-4 py-3"><StatusBadge status={conditionFor(m)} /></td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-700">{m.temperature.toFixed(1)}</td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-700">{m.vibration.toFixed(2)}</td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-700">{m.pressure.toFixed(2)}</td>
@@ -180,7 +185,7 @@ export default function MachinesList({ selectedMachineId, onSelectMachine, onNav
               const selected = m.id === selectedMachineId;
               const anomColor = LEVEL_COLOR[levelOf(m.anomalyScore, thresholds)];
               return <article key={m.id} className="p-4 space-y-3" style={{ background: selected ? "rgba(8,145,178,0.04)" : "white" }}>
-                <div className="flex items-start justify-between gap-3"><div><div className="font-mono text-xs font-bold text-slate-800">{m.id}</div><div className="text-sm font-medium text-slate-700 mt-0.5">{m.name}</div><div className="text-xs text-slate-400 mt-0.5">{m.location}</div></div><StatusBadge status={m.status} /></div>
+                <div className="flex items-start justify-between gap-3"><div><div className="font-mono text-xs font-bold text-slate-800">{m.id}</div><div className="text-sm font-medium text-slate-700 mt-0.5">{m.name}</div><div className="text-xs text-slate-400 mt-0.5">{m.location}</div></div><StatusBadge status={conditionFor(m)} /></div>
                 <div className="grid grid-cols-2 gap-2 text-xs text-slate-500"><span>Temp <b className="font-mono text-slate-700">{m.temperature.toFixed(1)}</b></span><span>Vibration <b className="font-mono text-slate-700">{m.vibration.toFixed(2)}</b></span><span>Pressure <b className="font-mono text-slate-700">{m.pressure.toFixed(2)}</b></span><span>Energy <b className="font-mono text-slate-700">{m.energy.toFixed(1)}</b></span></div>
                 <div className="flex items-center justify-between gap-3"><span className="text-xs font-mono font-semibold" style={{ color: anomColor }}>Score {fmtScore(m.anomalyScore)}</span><button onClick={() => { onSelectMachine(m.id); onNavigate("livemonitor"); }} className="min-h-10 px-3 rounded-lg text-xs font-semibold" style={{ background: "rgba(8,145,178,0.08)", color: "#0891b2" }}>View Live →</button></div>
               </article>;
