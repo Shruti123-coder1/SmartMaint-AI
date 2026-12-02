@@ -5,6 +5,7 @@ Alerts / incidents module.
                              filters: ?severity= ?status= ?machineId= ?limit= ?offset=
                                       ?view=active|history ?dateFrom=
     GET   /alerts/summary    numbers for the History tab (count, average / longest duration)
+    GET   /alerts/machines   the machines that have History, with their incident counts (newest first)
     GET   /alerts/{id}       one alert, e.g. /alerts/ALT-0001
     PATCH /alerts/{id}       move an alert forward: open -> acknowledged -> resolved
 
@@ -33,7 +34,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.alerts_engine import add_event, build_close_update
 from app.auth.dependencies import get_current_user
 from app.db import get_db
-from app.models.alert import Alert, AlertSeverity, AlertStatus, AlertStatusUpdate, AlertSummary
+from app.models.alert import Alert, AlertSeverity, AlertStatus, AlertStatusUpdate, AlertSummary, MachineHistory
 from app.models.user import UserPublic
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -159,6 +160,45 @@ async def alert_summary(
         longestDurationSeconds=int(max(durations)) if durations else None,
         lastEndedAt=max(ends) if ends else None,
     )
+
+
+@router.get("/machines", response_model=list[MachineHistory])
+async def alert_machines(
+    severity: AlertSeverity | None = Query(default=None),
+    date_from: str | None = Query(default=None, alias="dateFrom"),
+    db=Depends(get_db),
+):
+    """The machines that have History: one line per machine, the machine with the newest incident first."""
+    query = _build_query(severity, None, None, "history", date_from)
+    worst = {"$ifNull": ["$peakSeverity", "$severity"]}
+    pipeline = [
+        {"$match": query},
+        {"$sort": {"timestamp": -1, "id": 1}},
+        {
+            "$group": {
+                "_id": "$machineId",
+                "machineName": {"$first": "$machineName"},
+                "total": {"$sum": 1},
+                "critical": {"$sum": {"$cond": [{"$eq": [worst, "critical"]}, 1, 0]}},
+                "lastStartedAt": {"$first": {"$ifNull": ["$startedAt", "$timestamp"]}},
+                "lastEndedAt": {"$max": "$endedAt"},
+            }
+        },
+        {"$sort": {"lastStartedAt": -1, "_id": 1}},
+    ]
+    docs = await db.alerts.aggregate(pipeline).to_list(length=None)
+    return [
+        MachineHistory(
+            machineId=d["_id"],
+            machineName=d.get("machineName") or d["_id"],
+            total=d["total"],
+            critical=d["critical"],
+            warning=d["total"] - d["critical"],
+            lastStartedAt=d.get("lastStartedAt"),
+            lastEndedAt=d.get("lastEndedAt"),
+        )
+        for d in docs
+    ]
 
 
 @router.get("/{alert_id}", response_model=Alert)
