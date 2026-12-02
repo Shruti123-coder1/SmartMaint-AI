@@ -1,21 +1,25 @@
-import { useMemo, useState } from "react";
-import type { Alert, AlertEvent, AlertSeverity } from "../types";
-import { useData } from "../context/DataContext";
-import { DEFAULT_HISTORY_FILTERS, useIncidentHistory, type HistoryFilters, type HistoryRange } from "../hooks/useIncidentHistory";
+import { useEffect, useMemo, useState } from "react";
+import type { Alert, AlertEvent } from "../types";
+import {
+  DEFAULT_HISTORY_FILTERS,
+  MAX_INCIDENTS_PER_MACHINE,
+  useHistoryMachines,
+  useMachineIncidents,
+  type HistoryFilters,
+  type HistoryRange,
+} from "../hooks/useIncidentHistory";
 import { fmtDuration, fmtIst, fmtIstDateTime, fmtIstSec, fmtScore, istDayKey, istDayLabel } from "../lib/format";
 import { EmptyBlock, ErrorBlock, LoadingBlock } from "./Feedback";
 import StatusBadge from "./StatusBadge";
 
 interface IncidentHistoryProps {
-  /** A fixed machine (the History tab of the Live Monitor). Leave it out to show the machine filter. */
-  machineId?: string;
-  /** Called by the "Live" button of an incident. */
+  /** Called by the "Live Monitor" button of a machine. */
   onOpenLive?: (machineId: string) => void;
 }
 
 const BORDER = "#e2e8f0";
 
-const SEVERITY_COLOR: Record<AlertSeverity, string> = { critical: "#ef4444", warning: "#f59e0b", info: "#0ea5e9" };
+const SEVERITY_COLOR: Record<string, string> = { critical: "#ef4444", warning: "#f59e0b", info: "#0ea5e9" };
 const SEVERITY_NAME: Record<string, string> = { critical: "Critical", warning: "Warning", info: "Info" };
 
 const RANGES: { value: HistoryRange; label: string }[] = [
@@ -30,17 +34,17 @@ const shortName = (who: string | null | undefined): string => (who ? who.split("
 
 const sevName = (severity: string | null | undefined): string => SEVERITY_NAME[severity ?? ""] ?? "Unknown";
 
+const startOf = (alert: Alert): string => alert.startedAt ?? alert.timestamp;
+
 /** How the incident ended, as people say it. */
 function endingOf(alert: Alert): { label: string; color: string; bg: string } {
   if (alert.closeReason === "recovered") return { label: "Auto-recovered", color: "#15803d", bg: "rgba(34,197,94,0.12)" };
   if (alert.closeReason === "manual") {
     const name = shortName(alert.resolvedBy);
-    return { label: name ? `Resolved by ${name}` : "Resolved", color: "#475569", bg: "rgba(100,116,139,0.12)" };
+    return { label: name ? `Closed by ${name}` : "Closed", color: "#475569", bg: "rgba(100,116,139,0.12)" };
   }
-  return { label: "Resolved", color: "#475569", bg: "rgba(100,116,139,0.12)" };
+  return { label: "Closed", color: "#475569", bg: "rgba(100,116,139,0.12)" };
 }
-
-const startOf = (alert: Alert): string => alert.startedAt ?? alert.timestamp;
 
 /** An alert from before incident tracking that closed itself: only the time it was noticed is known, not the real end. */
 const endUnknown = (alert: Alert): boolean =>
@@ -65,9 +69,9 @@ function eventLabel(event: AlertEvent, closedLate = false): string {
   switch (event.type) {
     case "started": return `${sevName(event.severity)} detected`;
     case "escalated": return `Escalated to ${sevName(event.severity)}`;
-    case "acknowledged": return by ? `Acknowledged by ${by}` : "Acknowledged";
+    case "acknowledged": return by ? `${by} is checking` : "Someone is checking";
     case "recovered": return closedLate ? "Closed automatically (machine was Normal)" : "Back to Normal (automatic)";
-    case "resolved": return by ? `Resolved by ${by}` : "Resolved";
+    case "resolved": return by ? `Closed by ${by}` : "Closed";
     default: return event.type;
   }
 }
@@ -97,53 +101,40 @@ function Pills<T extends string>({ label, value, options, onChange }: {
   );
 }
 
-function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function StatCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="bg-white rounded-xl border p-4 shadow-sm" style={{ borderColor: BORDER }}>
       <div className="text-xl font-bold text-slate-800 leading-tight">{value}</div>
       <div className="text-xs text-slate-500 mt-0.5">{label}</div>
-      {hint && <div className="text-[10px] text-slate-400 mt-0.5">{hint}</div>}
     </div>
   );
 }
 
-function DetailPanel({ alert, onOpenLive }: { alert: Alert | null; onOpenLive?: (machineId: string) => void }) {
-  if (!alert) return null;
-  const ending = endingOf(alert);
-  const peak = alert.peakSeverity ?? alert.severity;
-  const events = timelineOf(alert);
+/** What happened in one incident, step by step. Shown under the incident when it is opened. */
+function IncidentDetails({ alert }: { alert: Alert }) {
   const end = endOf(alert);
+  const events = timelineOf(alert);
   const rows: [string, string][] = [
     ["Started", fmtIstDateTime(startOf(alert))],
     ["Ended", end ? fmtIstDateTime(end) : endUnknown(alert) ? "not recorded" : "-"],
     ["Duration", fmtDuration(alert.durationSeconds)],
-    ["Worst level", sevName(peak)],
     ["Peak score", alert.peakScore !== null && alert.peakScore !== undefined ? fmtScore(alert.peakScore) : "-"],
     ["Abnormal readings", alert.readingCount !== null && alert.readingCount !== undefined ? String(alert.readingCount) : "-"],
+    ["Alert ID", alert.id],
   ];
   return (
-    <div className="bg-white rounded-xl border shadow-sm p-5 space-y-4" style={{ borderColor: BORDER }} data-testid="incident-detail">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold text-slate-800">{alert.machineName}</div>
-          <div className="text-[11px] font-mono text-slate-400">{alert.machineId} · {alert.id}</div>
-        </div>
-        <StatusBadge status={peak} />
+    <div className="px-5 py-4 border-b grid grid-cols-1 md:grid-cols-2 gap-5" style={{ background: "#f8fafc", borderColor: BORDER }} data-testid="incident-detail">
+      <div className="space-y-3">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+          {rows.map(([k, v]) => (
+            <div key={k}>
+              <dt className="text-slate-400 text-[11px]">{k}</dt>
+              <dd className="text-slate-800 font-medium break-words">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {alert.description && <p className="text-xs leading-relaxed text-slate-500">{alert.description}</p>}
       </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="text-slate-600">{alert.failureType}</span>
-        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium" style={{ background: ending.bg, color: ending.color }}>{ending.label}</span>
-      </div>
-
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-        {rows.map(([k, v]) => (
-          <div key={k}>
-            <dt className="text-slate-400 text-[11px]">{k}</dt>
-            <dd className="text-slate-800 font-medium">{v}</dd>
-          </div>
-        ))}
-      </dl>
 
       <div>
         <div className="text-xs font-semibold text-slate-700 mb-2">Timeline <span className="font-normal text-slate-400">(IST)</span></div>
@@ -157,143 +148,215 @@ function DetailPanel({ alert, onOpenLive }: { alert: Alert | null; onOpenLive?: 
           ))}
         </ol>
       </div>
-
-      {alert.description && <p className="text-xs leading-relaxed text-slate-500">{alert.description}</p>}
-
-      {onOpenLive && (
-        <button
-          onClick={() => onOpenLive(alert.machineId)}
-          className="text-[11px] font-medium px-2.5 py-1.5 rounded-md"
-          style={{ color: "#0891b2", background: "rgba(8,145,178,0.08)" }}
-        >Open Live Monitor →</button>
-      )}
     </div>
   );
 }
 
-/** The incident History: filters, summary numbers, a day-by-day list and the timeline of the selected incident. */
-export default function IncidentHistory({ machineId, onOpenLive }: IncidentHistoryProps) {
-  const { machines } = useData();
+/**
+ * The History, like a call log: the machines on the left (newest incident first),
+ * and on the right the WHOLE story of the machine you tapped, from the newest incident down to the first one.
+ */
+export default function IncidentHistory({ onOpenLive }: IncidentHistoryProps) {
   const [filters, setFilters] = useState<HistoryFilters>(DEFAULT_HISTORY_FILTERS);
+  const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [openIncidentId, setOpenIncidentId] = useState<string | null>(null);
 
-  const effective: HistoryFilters = { ...filters, machineId: machineId ?? filters.machineId };
-  const history = useIncidentHistory(effective);
-  const selected = history.items.find((a) => a.id === selectedId) ?? null;
+  const machinesRes = useHistoryMachines(filters);
+  const machineList = machinesRes.data ?? [];
 
-  // The list grouped by IST day, in the order the backend sent it (newest first).
+  const query = search.trim().toLowerCase();
+  const visible = machineList.filter(
+    (m) => !query || m.machineId.toLowerCase().includes(query) || m.machineName.toLowerCase().includes(query),
+  );
+
+  // The tapped machine; when nothing is tapped (or it has no History in this period) the newest machine is shown.
+  const activeId =
+    selectedId && machineList.some((m) => m.machineId === selectedId)
+      ? selectedId
+      : visible[0]?.machineId ?? machineList[0]?.machineId ?? null;
+  const active = machineList.find((m) => m.machineId === activeId) ?? null;
+
+  const incidentsRes = useMachineIncidents(activeId, filters);
+  const incidents = incidentsRes.data ?? [];
+
+  useEffect(() => {
+    setOpenIncidentId(null);
+  }, [activeId]);
+
+  // Numbers of this machine, from the incidents that are shown.
+  const stats = useMemo(() => {
+    const durations = incidents
+      .map((a) => a.durationSeconds)
+      .filter((d): d is number => typeof d === "number");
+    const ends = incidents.map((a) => endOf(a)).filter((e): e is string => typeof e === "string");
+    return {
+      total: incidents.length,
+      critical: incidents.filter((a) => (a.peakSeverity ?? a.severity) === "critical").length,
+      avg: durations.length ? durations.reduce((sum, d) => sum + d, 0) / durations.length : null,
+      lastEnded: ends.length ? ends.reduce((a, b) => (a > b ? a : b)) : null,
+    };
+  }, [incidents]);
+
+  // The incidents of the machine grouped by IST day, in the order the backend sent them (newest first).
   const groups = useMemo(() => {
     const out: { key: string; label: string; items: Alert[] }[] = [];
-    for (const alert of history.items) {
+    for (const alert of incidents) {
       const key = istDayKey(startOf(alert));
       const last = out[out.length - 1];
       if (last && last.key === key) last.items.push(alert);
       else out.push({ key, label: istDayLabel(key), items: [alert] });
     }
     return out;
-  }, [history.items]);
+  }, [incidents]);
 
-  const summary = history.summary;
-  const changed = filters.severity !== "all" || filters.range !== DEFAULT_HISTORY_FILTERS.range || (!machineId && filters.machineId !== null);
+  const changed = filters.severity !== DEFAULT_HISTORY_FILTERS.severity || filters.range !== DEFAULT_HISTORY_FILTERS.range;
 
   return (
     <div className="space-y-4" data-testid="incident-history">
-      {history.error && <ErrorBlock message={history.error} onRetry={history.refresh} />}
+      {machinesRes.error && <ErrorBlock message={machinesRes.error} onRetry={machinesRes.refresh} />}
+      {incidentsRes.error && <ErrorBlock message={incidentsRes.error} onRetry={incidentsRes.refresh} />}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard label="Incidents" value={summary ? String(summary.total) : "-"} hint={summary ? `${summary.critical} critical · ${summary.warning} warning` : undefined} />
-        <StatCard label="Average duration" value={fmtDuration(summary?.avgDurationSeconds)} />
-        <StatCard label="Longest" value={fmtDuration(summary?.longestDurationSeconds)} />
-        <StatCard label="Last incident ended" value={summary?.lastEndedAt ? fmtIstDateTime(summary.lastEndedAt) : "-"} />
-      </div>
-
+      {/* Filters */}
       <div className="flex flex-wrap items-center gap-3">
-        {!machineId && (
-          <select
-            aria-label="Machine"
-            value={filters.machineId ?? ""}
-            onChange={(e) => setFilters({ ...filters, machineId: e.target.value || null })}
-            className="text-xs rounded-lg border px-2 py-2 outline-none bg-white font-mono"
-            style={{ borderColor: BORDER }}
-          >
-            <option value="">All machines</option>
-            {machines.items.map((m) => <option key={m.id} value={m.id}>{m.id} — {m.name}</option>)}
-          </select>
-        )}
+        <Pills label="Period" value={filters.range} options={RANGES} onChange={(range) => setFilters({ ...filters, range })} />
         <Pills
-          label="Severity"
+          label="Worst level"
           value={filters.severity}
           options={[{ value: "all", label: "All" }, { value: "critical", label: "Critical" }, { value: "warning", label: "Warning" }]}
           onChange={(severity) => setFilters({ ...filters, severity })}
         />
-        <Pills label="Period" value={filters.range} options={RANGES} onChange={(range) => setFilters({ ...filters, range })} />
         {changed && (
           <button onClick={() => setFilters(DEFAULT_HISTORY_FILTERS)} className="text-xs font-medium text-cyan-600 px-2 py-1">Clear</button>
         )}
         <div className="ml-auto text-xs text-slate-400 font-mono">Times are in IST</div>
       </div>
 
-      <div className={`grid grid-cols-1 gap-4 items-start ${selected ? "lg:grid-cols-[1fr_360px]" : ""}`}>
-        <div className="bg-white rounded-xl border shadow-sm overflow-hidden" style={{ borderColor: BORDER }}>
-          {history.loading && history.items.length === 0 && <LoadingBlock label="Loading history..." />}
-          {!history.loading && history.items.length === 0 && <EmptyBlock>No incidents in this period.</EmptyBlock>}
-
-          {groups.map((group) => (
-            <section key={group.key}>
-              <h3 className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 border-b" style={{ background: "#f8fafc", borderColor: BORDER }}>
-                {group.label}
-              </h3>
-              <ul>
-                {group.items.map((a) => {
-                  const ending = endingOf(a);
-                  const peak = a.peakSeverity ?? a.severity;
-                  const end = endOf(a);
-                  const sameDay = end ? istDayKey(end) === istDayKey(startOf(a)) : true;
-                  const active = a.id === selectedId;
-                  return (
-                    <li key={a.id}>
-                      <button
-                        onClick={() => setSelectedId(active ? null : a.id)}
-                        className="w-full text-left px-4 py-3 border-b flex flex-wrap items-center gap-x-4 gap-y-1.5 transition-colors hover:bg-slate-50"
-                        style={{ borderColor: "#f1f5f9", background: active ? "rgba(8,145,178,0.06)" : undefined }}
-                      >
-                        <span className="size-2 rounded-full shrink-0" style={{ background: SEVERITY_COLOR[peak] }} />
-                        <span className="font-mono text-xs text-slate-700 w-[118px] shrink-0">
-                          {fmtIst(startOf(a))} → {end ? (sameDay ? fmtIst(end) : fmtIstDateTime(end)) : "-"}
-                        </span>
-                        <span className="min-w-0 flex-1 basis-32">
-                          <span className="block text-xs font-semibold text-slate-800 truncate">{machineId ? a.failureType : a.machineName}</span>
-                          <span className="block text-[10px] font-mono text-slate-400 truncate">{machineId ? a.id : `${a.machineId} · ${a.failureType}`}</span>
-                        </span>
-                        <StatusBadge status={peak} />
-                        <span className="text-xs text-slate-600 w-[64px] text-right shrink-0">{fmtDuration(a.durationSeconds)}</span>
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0" style={{ background: ending.bg, color: ending.color }}>{ending.label}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
-
-          {history.hasMore && (
-            <div className="p-3 text-center">
-              <button
-                onClick={() => void history.loadMore()}
-                disabled={history.loadingMore}
-                className="text-xs font-semibold px-4 py-2 rounded-lg"
-                style={{ color: "#0891b2", background: "rgba(8,145,178,0.08)", opacity: history.loadingMore ? 0.6 : 1 }}
-              >{history.loadingMore ? "Loading..." : "Load more"}</button>
-            </div>
-          )}
+      {machinesRes.loading && machineList.length === 0 && <LoadingBlock label="Loading history..." />}
+      {!machinesRes.loading && machineList.length === 0 && !machinesRes.error && (
+        <div className="bg-white rounded-xl border shadow-sm" style={{ borderColor: BORDER }}>
+          <EmptyBlock>No incidents in this period.</EmptyBlock>
         </div>
+      )}
 
-        {selected && (
-          <div className="lg:sticky lg:top-4">
-            <DetailPanel alert={selected} onOpenLive={onOpenLive} />
-          </div>
-        )}
-      </div>
+      {machineList.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 items-start">
+          {/* Machines */}
+          <aside className="bg-white rounded-xl border shadow-sm overflow-hidden" style={{ borderColor: BORDER }}>
+            <div className="p-3 border-b" style={{ borderColor: BORDER }}>
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={`Search ${machineList.length} machines...`}
+                aria-label="Search machines"
+                className="w-full text-xs rounded-lg border px-3 py-2 outline-none bg-white"
+                style={{ borderColor: BORDER }}
+              />
+            </div>
+            <ul className="max-h-[320px] lg:max-h-[calc(100vh-260px)] overflow-y-auto">
+              {visible.map((m) => {
+                const isActive = m.machineId === activeId;
+                return (
+                  <li key={m.machineId}>
+                    <button
+                      onClick={() => setSelectedId(m.machineId)}
+                      className="w-full text-left px-4 py-3 border-b flex items-center gap-3 transition-colors hover:bg-slate-50"
+                      style={{ borderColor: "#f1f5f9", background: isActive ? "rgba(8,145,178,0.07)" : undefined }}
+                    >
+                      <span
+                        className="size-8 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0"
+                        style={{ background: m.critical > 0 ? "rgba(239,68,68,0.12)" : "rgba(245,158,11,0.14)", color: m.critical > 0 ? "#b91c1c" : "#b45309" }}
+                      >{m.machineId.replace("MCH-", "")}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-semibold text-slate-800 truncate">{m.machineName}</span>
+                        <span className="block text-[10px] text-slate-400 font-mono truncate">last: {fmtIstDateTime(m.lastStartedAt)}</span>
+                      </span>
+                      <span className="text-right shrink-0">
+                        <span className="block text-sm font-bold text-slate-700 leading-none">{m.total}</span>
+                        <span className="block text-[10px] text-slate-400">{m.total === 1 ? "incident" : "incidents"}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+              {visible.length === 0 && <li className="px-4 py-6 text-center text-xs text-slate-400">No machine matches your search.</li>}
+            </ul>
+          </aside>
+
+          {/* The whole story of the selected machine */}
+          <section className="space-y-4 min-w-0">
+            {active && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-800">{active.machineName}</h2>
+                  <div className="text-[11px] font-mono text-slate-400">{active.machineId}</div>
+                </div>
+                {onOpenLive && (
+                  <button
+                    onClick={() => onOpenLive(active.machineId)}
+                    className="text-[11px] font-medium px-3 py-2 rounded-md"
+                    style={{ color: "#0891b2", background: "rgba(8,145,178,0.08)" }}
+                  >Open Live Monitor →</button>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <StatCard label="Incidents" value={String(stats.total)} />
+              <StatCard label="Reached Critical" value={String(stats.critical)} />
+              <StatCard label="Average duration" value={fmtDuration(stats.avg)} />
+              <StatCard label="Last incident ended" value={stats.lastEnded ? fmtIstDateTime(stats.lastEnded) : "-"} />
+            </div>
+
+            <div className="bg-white rounded-xl border shadow-sm overflow-hidden" style={{ borderColor: BORDER }}>
+              {incidentsRes.loading && incidents.length === 0 && <LoadingBlock label="Loading incidents..." />}
+              {!incidentsRes.loading && incidents.length === 0 && <EmptyBlock>No incidents for this machine in this period.</EmptyBlock>}
+
+              {groups.map((group) => (
+                <section key={group.key}>
+                  <h3 className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 border-b" style={{ background: "#f8fafc", borderColor: BORDER }}>
+                    {group.label}
+                  </h3>
+                  <ul>
+                    {group.items.map((a) => {
+                      const ending = endingOf(a);
+                      const peak = a.peakSeverity ?? a.severity;
+                      const end = endOf(a);
+                      const sameDay = end ? istDayKey(end) === istDayKey(startOf(a)) : true;
+                      const isOpen = a.id === openIncidentId;
+                      return (
+                        <li key={a.id}>
+                          <button
+                            onClick={() => setOpenIncidentId(isOpen ? null : a.id)}
+                            aria-expanded={isOpen}
+                            className="w-full text-left px-4 py-3 border-b flex flex-wrap items-center gap-x-4 gap-y-1.5 transition-colors hover:bg-slate-50"
+                            style={{ borderColor: "#f1f5f9", background: isOpen ? "rgba(8,145,178,0.06)" : undefined }}
+                          >
+                            <span className="size-2 rounded-full shrink-0" style={{ background: SEVERITY_COLOR[peak] ?? "#94a3b8" }} />
+                            <span className="font-mono text-xs text-slate-700 w-[118px] shrink-0">
+                              {fmtIst(startOf(a))} → {end ? (sameDay ? fmtIst(end) : fmtIstDateTime(end)) : "-"}
+                            </span>
+                            <span className="min-w-0 flex-1 basis-32 text-xs font-semibold text-slate-800 truncate">{a.failureType}</span>
+                            <StatusBadge status={peak} />
+                            <span className="text-xs text-slate-600 w-[64px] text-right shrink-0">{fmtDuration(a.durationSeconds)}</span>
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0" style={{ background: ending.bg, color: ending.color }}>{ending.label}</span>
+                            <span className="text-slate-300 text-xs">{isOpen ? "▲" : "▼"}</span>
+                          </button>
+                          {isOpen && <IncidentDetails alert={a} />}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </div>
+
+            {incidents.length >= MAX_INCIDENTS_PER_MACHINE && (
+              <p className="text-[11px] text-slate-400">Showing the latest {MAX_INCIDENTS_PER_MACHINE} incidents of this machine. Use the Period filter to see older ones.</p>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 }

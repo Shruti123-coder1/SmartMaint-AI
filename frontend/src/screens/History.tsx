@@ -14,7 +14,7 @@ export default function History({ onSelectMachine, onNavigate }: HistoryProps) {
 
   return (
     <div className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-4 lg:p-6" style={{ background: "#f1f5f9" }}>
-      <div className="max-w-[1100px] mx-auto">
+      <div className="max-w-[1200px] mx-auto">
         <IncidentHistory onOpenLive={openLive} />
       </div>
     </div>
