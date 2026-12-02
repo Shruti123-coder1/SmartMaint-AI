@@ -168,24 +168,33 @@ export default function Sidebar({
         }`}
         style={{ borderColor: "rgba(255,255,255,0.07)" }}
       >
-        <img
-          src="/logo-256.png"
-          alt="SmartMaint AI"
-          className="shrink-0 object-contain"
-          style={{
-            width: collapsed ? 40 : 48,
-            height: collapsed ? 40 : 48,
-          }}
-          draggable={false}
-        />
+        {/* The logo and the name take you to the Dashboard */}
+        <button
+          type="button"
+          onClick={() => { onNavigate("dashboard"); onMobileClose(); }}
+          title="Go to Dashboard"
+          aria-label="Go to Dashboard"
+          className="flex items-center gap-2 min-w-0 rounded-lg cursor-pointer transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          <img
+            src="/logo-256.png"
+            alt=""
+            className="shrink-0 object-contain"
+            style={{
+              width: collapsed ? 40 : 48,
+              height: collapsed ? 40 : 48,
+            }}
+            draggable={false}
+          />
 
-        {!collapsed && (
-          <div className="min-w-0">
-            <div className="text-white font-semibold text-sm leading-tight">
-              SmartMaint AI
-            </div>
-          </div>
-        )}
+          {!collapsed && (
+            <span className="min-w-0 text-left">
+              <span className="block text-white font-semibold text-sm leading-tight">
+                SmartMaint AI
+              </span>
+            </span>
+          )}
+        </button>
 
         <button
           onClick={() => setCollapsed(!collapsed)}
