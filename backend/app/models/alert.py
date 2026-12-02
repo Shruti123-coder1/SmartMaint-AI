@@ -67,3 +67,15 @@ class AlertSummary(BaseModel):
     avgDurationSeconds: int | None = None
     longestDurationSeconds: int | None = None
     lastEndedAt: str | None = None
+
+
+class MachineHistory(BaseModel):
+    """One line of the History's machine list (GET /alerts/machines): a machine and how many incidents it had."""
+
+    machineId: str
+    machineName: str
+    total: int
+    critical: int
+    warning: int
+    lastStartedAt: str | None = None
+    lastEndedAt: str | None = None

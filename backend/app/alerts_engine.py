@@ -335,6 +335,7 @@ async def _ensure_maintenance(db, machine: dict, message: dict, severity: str, n
             "dueDate": due,
             "status": "pending",
             "source": "auto",          # made by the backend itself (the old demo items from seed_db.py have no source)
+            "createdAt": now.isoformat(timespec="seconds"),
         }
     )
 
