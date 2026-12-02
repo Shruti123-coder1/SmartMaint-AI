@@ -62,6 +62,17 @@ def _urgency_key(item: dict):
     return (_RISK_RANK.get(item.get("risk"), 99), item.get("dueDate", ""), item.get("id", ""))
 
 
+class MaintenanceItemOut(MaintenanceItem):
+    """What the API sends. It names the date fields itself, so they always reach the page
+    (even if app/models/maintenance.py is an older copy without them)."""
+
+    createdAt: str | None = None
+    scheduledAt: str | None = None
+    scheduledBy: str | None = None
+    completedAt: str | None = None
+    completedBy: str | None = None
+
+
 async def _close_alerts_after_maintenance(db, machine_id: str, who: str) -> None:
     """Work is done -> close the machine's open alerts, unless its sensors still report a problem."""
     machine = await db.machines.find_one({"id": machine_id}, {"_id": 0, "status": 1})
@@ -89,7 +100,7 @@ async def _get_item_or_404(db, item_id: str) -> dict:
     return doc
 
 
-@router.get("", response_model=list[MaintenanceItem])
+@router.get("", response_model=list[MaintenanceItemOut])
 async def list_maintenance(
     risk: MaintenanceRisk | None = Query(
         default=None, description="Only items with this risk level."
@@ -118,12 +129,12 @@ async def list_maintenance(
     return items[:limit]
 
 
-@router.get("/{item_id}", response_model=MaintenanceItem)
+@router.get("/{item_id}", response_model=MaintenanceItemOut)
 async def get_maintenance_item(item_id: str, db=Depends(get_db)):
     return await _get_item_or_404(db, _normalise_id(item_id))
 
 
-@router.patch("/{item_id}", response_model=MaintenanceItem)
+@router.patch("/{item_id}", response_model=MaintenanceItemOut)
 async def update_maintenance_status(
     item_id: str,
     payload: MaintenanceStatusUpdate,
@@ -148,9 +159,17 @@ async def update_maintenance_status(
     # Only update if the status is still what we just read; if another request
     # changed it meanwhile, matched_count is 0 and we report a conflict
     # instead of silently overwriting.
+    # Remember when it happened and who pressed the button (shown on the Maintenance page).
+    when = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    changes: dict = {"status": new_status}
+    if new_status == "scheduled":
+        changes.update({"scheduledAt": when, "scheduledBy": current_user.email})
+    elif new_status == "completed":
+        changes.update({"completedAt": when, "completedBy": current_user.email})
+
     result = await db.maintenance_items.update_one(
         {"id": item_id, "status": current_status},
-        {"$set": {"status": new_status}},
+        {"$set": changes},
     )
     if result.matched_count == 0:
         raise HTTPException(
