@@ -55,6 +55,17 @@ export interface Alert {
   events?: AlertEvent[] | null;
 }
 
+/** One line of the History's machine list. */
+export interface MachineHistory {
+  machineId: string;
+  machineName: string;
+  total: number;
+  critical: number;
+  warning: number;
+  lastStartedAt?: string | null;
+  lastEndedAt?: string | null;
+}
+
 export interface AlertSummary {
   total: number;
   critical: number;
@@ -74,6 +85,12 @@ export interface MaintenanceItem {
   confidence: number;
   dueDate: string;
   status: "pending" | "scheduled" | "completed";
+  /** when the job was created (jobs from before this field have none) */
+  createdAt?: string | null;
+  scheduledAt?: string | null;
+  scheduledBy?: string | null;
+  completedAt?: string | null;
+  completedBy?: string | null;
 }
 
 export interface SensorReading {

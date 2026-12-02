@@ -1,5 +1,5 @@
 import type {
-  Alert, AlertSummary, ExplainResult, HealthInfo, LoginResponse, Machine, MaintenanceItem, ModelInsights,
+  Alert, AlertSummary, ExplainResult, HealthInfo, LoginResponse, Machine, MachineHistory, MaintenanceItem, ModelInsights,
   Report, ReportContent, Role, SensorReading, TrendPoint, UserRecord,
 } from "../types";
 import { getToken, handleUnauthorized } from "./auth";
@@ -114,6 +114,9 @@ export const api = {
   /** Count / average / longest duration of the same History filters. */
   alertSummary: (query: AlertQuery) =>
     request<AlertSummary>("GET", `/alerts/summary${alertQueryString({ ...query, view: undefined, limit: undefined, offset: undefined })}`),
+  /** The machines that have History (with their incident counts), newest incident first. */
+  alertMachines: (query: AlertQuery) =>
+    request<MachineHistory[]>("GET", `/alerts/machines${alertQueryString({ ...query, view: undefined, machineId: undefined, limit: undefined, offset: undefined })}`),
   updateAlert: (id: string, status: Alert["status"]) =>
     request<Alert>("PATCH", `/alerts/${encodeURIComponent(id)}`, { status }),
 
